@@ -1,0 +1,8 @@
+# Local snapshots keep these available for opening the plugin; don't redistribute game-derived copies.
+/MolotovBottle/Content/_STALKER2/
+/MolotovBottle/Content/T_FlameNoise.*
+/MolotovBottle/Content/T_RagCloth.*
+/MolotovFire/Content/M_MolotovRagFire.uasset
+/MolotovFire/Content/NS_MolotovRagFire.uasset
+/MolotovFire/Content/M_MolotovRagFlame.uasset
+/MolotovFire/Content/NS_MolotovRagFlame.uasset

@@ -111,6 +111,52 @@ this is the _how_ and the traps. Game version 2.0.x, UE 5.5, Zone Kit SDK, UE4SS
 - Raw-spawning anomaly BPs (`BP_ClassicFireAnomaly_C`) = native AV that `pcall` cannot catch
   (they need spawner-system context). `BP_BonFire_C` and friends are self-contained and safe.
 
+## Calling hidden native functions from Blueprints
+
+Zone Kit Blueprints can call native game functions that aren't marked as Blueprint-callable,
+as long as the function takes **no parameters**. Use **Set Timer by Function Name** (`K2_SetTimer`):
+- Wire the target object to `Object` and enter the native function name.
+- Use a short positive `Time` such as `0.01`. Zero or less clears the timer instead of firing it.
+
+The timer binds a weak dynamic delegate by name and calls the function through `ProcessEvent`.
+That path doesn't check whether the function was marked for Blueprint use. If the target object
+is destroyed before the timer fires, the call is skipped.
+
+Rejected cases:
+- `K2_SetTimer` rejects a function that takes parameters.
+- Hidden native functions with parameters remain unreachable this way.
+
+Proven in game in MolotovFire r29: crafting calls `InventoryNew:UpdateInputDependent` on the open
+backpack, and its counts update immediately. Check that the widget is valid and `IsRendered`
+before scheduling the call. The legacy Lua notes record crashes when this function ran on a
+closed backpack.
+
+To find candidates, use the UE4SS object dump (`ue4ss\UE4SS_ObjectDump.txt`). A `Function` line
+with no following `...:<Function>:<Param>` property lines takes no parameters.
+
+## Reaching hidden sub-objects from Blueprints by object path
+
+A property that isn't Blueprint-visible can't be read, but the object it points to can still be
+resolved by its **object path** when that path is predictable:
+- Build the path as a string, starting from **Get Path Name** on a reachable object.
+- Convert it with **Make Soft Object Path** → `Conv_SoftObjPathToSoftObjRef` → **Resolve Soft
+  Reference** (`K2Node_ConvertAsset`), then cast. Soft references resolve any live object, not
+  only assets, and a path that doesn't exist resolves to nothing.
+- Don't call `Conv_SoftObjectReferenceToObject` directly. It is internal-use-only, and pasting
+  silently drops call nodes for such functions, leaving their consumers unconnected.
+
+Widget children live at `<user widget path>.WidgetTree_<number>.<child name>`. The tree number
+isn't readable, but trees take descending numbers as a widget initializes its children, so a
+child widget's tree sits a small fixed offset below its parent's. The parent tree's name comes
+from **Get Outer Object** on the child widget; scan a range of offsets until one resolves.
+
+Proven in game in MolotovFire r40: `ImageWidget.ImageObj` is hidden, so the craft menu filter
+resolves `<slot ItemImage>.WidgetTree_<n>.ImageObj` (offset 4 for inventory slots), reads the
+image brush's dynamic material, and matches its `Icon` texture name. The slot's and the image
+widget's own `IconSettings.Brush` hold shared base materials, not the item's icon.
+
+The UE4SS object dump shows live paths; use it to learn the names and typical offsets.
+
 ## Asset pipeline (Blender → Zone Kit → cook)
 
 ### Scale laundering (the big one)
@@ -210,8 +256,8 @@ cooks (stale pak cache).
 
 - Verified scheduling contract for installed commit `5e627997` (2026-11-03):
   `LoopAsync` and `ExecuteWithDelay` run asynchronously. UObject reads and mutations
-  belong on the game thread. MolotovFire and ZoneXM now use
-  `LoopInGameThreadWithDelay`; MolotovFire retries use `ExecuteInGameThreadWithDelay`.
+  belong on the game thread. ZoneXM uses `LoopInGameThreadWithDelay`; the retired
+  MolotovFire Lua script did too, with `ExecuteInGameThreadWithDelay` for its retries.
   These APIs already exist in the installed DLL's source; no DLL upgrade was made.
   The local configuration selects `EngineTick` as the default scheduling method.
   Source: [LuaMod.cpp at the installed commit](https://github.com/UE4SS-RE/RE-UE4SS/blob/5e627997bf265ae6fc89d23357543d8c8ac05a6f/UE4SS/src/Mod/LuaMod.cpp).
@@ -464,14 +510,29 @@ cooks (stale pak cache).
   rat, and shadow chimera have no trophy.
 - The amok is the DLC's `Object68`: `Statistics.cfg` `MutantsSID` lists it in the amok's slot, and
   its render is `Stats/Mutants/big/T_Object68_statisticbig`. Its prototypes, including the "Hand of
-  Amok" trophy (`sid_items_DLC01_object68hand_*`), are DLC data that `extract-gamedata.ps1`
-  doesn't decode, so the codex can't link that trophy yet.
+  Amok" trophy (`sid_items_DLC01_object68hand_*`), are DLC data. `extract-gamedata.ps1` now
+  decodes the DLC item prototypes, but the codex doesn't link that trophy yet.
 - `RelationPrototypes.cfg` `Default` holds:
   - a child → parent `Factions` hierarchy;
   - symmetric `A<->B = value` `Relations`;
   - `RelationLevelRanges`, assumed to be Enemy ≤ -800, Dislike -799..-201,
     Neutral -200..200, and Friend 201+.
 - Anomaly prototypes have no localized names, and factions have no localized descriptions.
+- Blueprints:
+  - `ItemPrototypes.cfg` has 80 `Blueprint_*` items (`refkey=BlueprintTemplate`,
+    `InvisibleInPlayerInventory = true`). `FittingWeaponsSIDs` names the gear, armor included.
+  - The upgrades a blueprint unlocks list it under `RequiredItemPrototypeSIDs` in
+    `UpgradePrototypes.cfg`. Their `Text` and `Hint` fields are already full keys
+    (`sid_upgrades_<X>_name` / `_description`).
+  - `Statistics.cfg` `Blueprints.Items` (`[*] = SID`) is the set behind "Blueprints found": 77.
+    It leaves out the story suppressor (`FaustPsyResist_Quest_1_1`, no gear) and both
+    `SciSEVA_Scientific_Armor` blueprints. `BattleExoskeleton_Varta_Armor_Upgrade_4` is counted
+    but unlocks no upgrade.
+  - Use the gear's `ItemSlotType` for its class (`Pistol`, `PrimaryWeapon`, `Body`, `Head` →
+    `sid_misc_pda_reward_{handgun|weapon|armor|helmet}`); SID suffixes lie (the M10 is `_HG`).
+    Weapons carry a `StatisticIconImagePath` render; armor has none.
+  - Stash locations are `Stash_Blueprint_*` generators placed in `SpawnActorPrototypes.cfg`
+    (coordinates only, a very slow file to scan). ZoneCodex doesn't use them.
 - Runtime localization: `/Script/Engine.Default__KismetTextLibrary:FindTextInLocalizationTable(
   "ST_S2BaseGameLocalization", key, out, "")` returns a bool and fills `out.OutText` (UE4SS
   out-params land in the passed table under the parameter name). The culture comes from
@@ -480,7 +541,42 @@ cooks (stale pak cache).
   `{sid_...}` templates plus English fallbacks and expands them on the game thread; in-game
   behaviour is not yet verified, and the log line reports game versus fallback counts.
 - `CppMediator.GetItemsCountInInventory(pawn, sid)` counts only the items the player is carrying.
-  It does not see stashes, discovery history, or reputation.
+  It does not see stashes, discovery history, or reputation, and it returns 0 for hidden items
+  (`InvisibleInPlayerInventory = true`), blueprints included. ZoneCodex reads those from the save
+  files instead; see Save files below.
+
+- Inventory grid data, from `ItemPrototypes.cfg` after inheritance:
+  - `ItemGridWidth` / `ItemGridHeight` are the footprint in cells: rifles 4–6 × 2, armor 2 × 3,
+    most ammo 2 × 1.
+  - `MaxStackCount` is the stack size, but weapons and armor carry 999 and still take one
+    footprint per copy, so ZoneCodex treats Weapon and Armor as single items. Artifacts carry 1,
+    yet ZoneCodex stacks repeats of them (and of binoculars, detectors and NVGs) in one piece with
+    a count, as consumables stack, rather than repeating the footprint.
+  - Throwables (`EItemType::Grenade`: F1, RGD-5) have no caliber; they get the side grid in
+    Weapons & Ammo, so guns and ammo can be arranged apart from them. Underbarrel launcher
+    rounds (`EAmmoCaliber::AVOG`, `AHEDP`) join them there, since launchers are gun-mounted
+    accessories; RPG rockets (`APG7V`) and Gauss batteries (`AGA`) stay with the ammo.
+  - Ammo names its `Caliber = EAmmoCaliber::X`. Weapons name a `GeneralWeaponSetup` in
+    `WeaponData\WeaponGeneralSetupPrototypes.cfg` (plus the Deluxe DLC copy), whose `AmmoCaliber`
+    is the matching caliber. Underbarrel launchers aren't modeled, so VOG/HEDP/GA ammo matches no gun.
+- ZoneCodex's grid is a `/Script/UMG.Overlay` inside a ScrollBox inside a SizeBox. Cells and pieces
+  are Overlay children positioned by slot padding; the Overlay's desired size comes from a
+  background Image's `Brush.ImageSize`, so the ScrollBox scrolls natively. Cell tiles are
+  `Visible` and pieces click-through, so polled `IsHovered` on the cells finds the one under the
+  cursor. A `ScrollBox` never reports `IsHovered` in game, even with the cursor over its content,
+  so it can't gate that scan; ZoneCodex gates on the `Visible` cell-layer Overlay once that has
+  been seen hovered along with a cell.
+- Weapon inventory icons are layered. The item's `Icon` is a bare `_body` texture; the
+  attachments it comes with are drawn over it. Take the weapon setup's
+  `PreinstalledAttachmentsItemPrototypeSIDs` (`AttachSID`s, whether or not `bHiddenInInventory`)
+  and draw each `CompatibleAttachments` entry with a matching `AttachPrototypeSID`, in list order,
+  as its `WeaponSpecificIcon`. Each layer is a full-size texture (648x258 for the RAM-2) already
+  positioned on the body, so it stacks at 0,0; `IconPosX`/`IconPosY` aren't used for this icon.
+  A setup without its own lists takes its refkey parent's (`Gun_Texas_SG_GS` lists its own;
+  templates' lists are empty). Default magazines are layers too, so a bare body has none.
+- Inventory pieces should be filled with the color a cell tile renders at (`#181615` over
+  ZoneCodex's grid), covering the footprint inset by half a grid line: the lines inside a piece
+  disappear and the lines between pieces stay.
 - PDA widgets, read from exported `UIRemaster/PDA` blueprints:
   - The root is `W_PDABookView_C`, native `/Script/Stalker2.PDAView`. Its `Switcher` holds the
     pages; `W_BestiaryPage_C` is an unused page whose root `Overlay` holds only a red
@@ -553,7 +649,88 @@ cooks (stale pak cache).
   and the wheel axis forwards to a list widget virtual. The shipping exe has no RTTI, so native
   slot clicks are untraceable. From Lua, use `/Script/AkAudio.Default__AkGameplayStatics:
   PostEventAtLocation(event, location, rotator, worldContext)`, which takes no delegate.
+- Inventory grid lines: draw them as the gaps between cell tiles over one background, every
+  tile inset by half the gap. 1-unit line images rounded to 0 pixels at some DPI scales and
+  vanished, which made the grid look uneven.
+- Drag and drop: UE4SS keybinds fire only on press, so ZoneCodex reads the button state each
+  poll with `PlayerController:IsInputKeyDown({ KeyName = FName("LeftMouseButton") })`. If that
+  returns nothing, a click carries the piece until the next click. While the button is held,
+  Slate stops reporting `IsHovered` (the press captures the mouse), so a dragged piece maps the
+  cursor (`GetMousePositionOnPlatform` / `GetViewportScale`, plus the grid's scroll offset) to a
+  cell through the grid's on-screen origin. Each hovered cell bounds that origin to a cell-sized
+  range, and the ranges narrow as the cursor moves. Hover can come back stale on release, and
+  after a wheel scroll it keeps the old cell until the cursor moves. So a held drag drops where
+  its last held poll aimed, and stale hover never teaches the origin. Each grid (the main one and
+  the throwables' side grid) learns its own origin from its own cells.
+- Grid widths are fixed budgets, not measured: UE4SS can't marshal `FGeometry`, so widget sizes
+  can't be read. The grids fill the Notes page's text column plus picture (1244 units): 19
+  columns alone, or 14 beside a 4-column side grid, each with room for its scrollbar.
+- A `ScrollBox` draws `WidgetStyle.TopShadowBrush`/`BottomShadowBrush` whenever it isn't at its
+  ends. Hidden wheel catchers rest mid-scroll, so set both brushes' `DrawAs` to None, or every
+  catcher draws dark bands over the background behind it.
+- Six Archive tabs crowd the vanilla button fonts (`PDACurrQuestBtn` 15, `PDAQuestDetails` 17).
+  The font style table isn't exported, so ZoneCodex render-scales both labels to 14.
+- Vanilla item popup: `/Game/GameLite/FPS_Game/UIRemaster/Inventory/W_ItemInfo.W_ItemInfo_C`
+  (native parent `/Script/Stalker2.ItemInfo`). Its C++ fills it from a live item; created
+  standalone with `WidgetBlueprintLibrary:Create`, its named parts (`HeaderText`,
+  `ItemDescription`, `Price`, `Weight`, `OneItemWeight`, `AmmoTypeRichText`,
+  `FittingWeaponsRichText`, ...) take `SetText(FText)`. ZoneCodex collapses the stat, durability,
+  and attachment parts it has no data for. Only a few parts are Blueprint variables; the rest
+  (`WeaponInfoBox`, `ItemStatValueBox`, `ArmorValuesBox`, ...) return nothing as properties and
+  are found by walking `WidgetTree.RootWidget` with `GetChildrenCount`/`GetChildAt` and matching
+  `GetFName()`. Left showing, `WeaponInfoBox` (top padding -45) overlaps the description and its
+  empty blocks leave a gap. A `Hidden` (not `Collapsed`) popup still lays out, so its desired
+  size is known before it shows.
+- Item prototypes from the DLC editions live outside `pakchunk0`, under
+  `Stalker2/Content/GameLite/DLCGameData/<Edition>/` in their own chunks (PreOrder 101, Deluxe
+  102, Ultimate 104 on Steam 2.1.0), e.g. the SIRCA and Varta suits. They only add SIDs, each
+  refkeying a base prototype (`refurl=../../../GameData/...`). `extract-gamedata.ps1` finds the
+  chunks with `repak list` and decodes them to `extracted/decoded/DLCGameData`.
+- Inventory sounds: `/Game/_STALKER2/Audio/WwiseAudio/Events/UI/Inventory/SFX_Inventory_Pickup_Item`
+  and `SFX_Inventory_Place_Item`. They may not be loaded until the inventory has been opened;
+  `LoadAsset` loads them.
 - The styled layout is mock-tested only; image creation and font styles are not verified in game yet.
+
+## Save files (ZoneCodexSave)
+
+Verified on Steam 2.1.0 across 21 saves. Saves are in
+`%LOCALAPPDATA%\Stalker2\Saved\<platform>\SaveGames\Data\*.sav`, with `CampaignsSave.sav` one
+level up.
+
+- Container: a u32 decompressed size, then one Oodle Kraken stream. A slot save decodes to about
+  28 MB; `CampaignsSave.sav` decodes to about 25 KB.
+- Oodle is statically linked into `Stalker2-Win64-Shipping.exe` (RVA `0x2683B00` in 2.1.0), with
+  no export. To find it, look for the `lea reg,[rip+disp]` instructions that reference the
+  assertion text `oo2::OodleLZ_Decompress` in `.rdata`. Both resolve, through `.pdata`, to one
+  function whose prologue is `[3E] 40 55 53 56 57 41 54 ... 48 81 EC`.
+  - Call it with `(comp, compLen, raw, rawLen, fuzzSafe=1, 0, 0, NULL, 0, NULL, NULL,
+    decoderMem, 8 MB, threadPhase=3)`. Success returns `rawLen`.
+  - Only scan sections with `IMAGE_SCN_MEM_READ`: `.retplne` and `.voltbl` are mapped with no
+    access.
+  - Offline, after `LoadLibraryEx(DONT_RESOLVE_DLL_REFERENCES)`, Oodle still works once the
+    exe's CRT imports (`memset` and friends) are bound to System32 DLLs. That is how
+    `SaveExtractTool.exe` checks the parser without the game.
+- Name tables: the u32 at offset 5 points to a region that runs to EOF. It holds sets of a u16
+  table count, then per table a u16 name count and u16-length strings. Item records index the
+  **last** set; item SIDs sit in tables 4 and 5.
+- Items follow the marker `\x11\x00struct FModelItem` (u32 count) and run until
+  `struct FModelItemContainer`.
+  - Each record is `uid u32 (0x30xxxxxx)`, `u32`, `table u8`, `name u16`,
+    `grid cell u32 (FFFFFFFF = off-grid)`, `owner u32`, `quantity i32`: 23 bytes.
+  - Off-grid backpack records are the equipped gear: on one save they were exactly the
+    equipped weapons, armor, and other slotted items (11 kinds). `CppMediator.GetItemsCountInInventory` leaves
+    equipped items out, so ZoneCodex adds them from the extract's `equipped` map.
+  - The uid repeats within about 40 bytes after the record. Use that repeat as the anchor, scan
+    without overlap, and dedupe by uid.
+- Owners: `0x38000000` is the player's backpack (the first container). The u32 right after
+  `class UItemManager` is the personal stash (`0x38000001`); the ids after it are other
+  containers.
+- Blueprints the player holds appear as backpack records. `CampaignsSave.sav` lists every
+  blueprint picked up as u16-length strings between its `Analytics` marker and the next
+  `CampaignExtension` / `SaveSlotStorage` / `CampaignDifficulties` section. It is written at
+  exit, so it can include blueprints newer than the last slot save. ZoneCodex counts the union
+  of both.
+- `babtiss/stalker2-save-checker` (public) reads the same Analytics block.
 
 ## Trade / misc
 

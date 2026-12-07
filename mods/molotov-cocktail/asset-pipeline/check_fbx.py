@@ -23,17 +23,31 @@ attrs = {a.name: (a.domain, a.data_type) for a in me.color_attributes}
 print(f"CHECK color attributes: {attrs}")
 if me.color_attributes:
     ca = me.color_attributes[0]
-    vals = [tuple(round(c, 3) for c in d.color[:2]) for d in ca.data]
-    r_nonzero = sum(1 for r, g in vals if r > 0.01)
-    g_zero = sum(1 for r, g in vals if g < 0.5)
-    print(f"CHECK color samples={len(vals)} R>0.01: {r_nonzero}  G<0.5: {g_zero}")
+    vals = [tuple(round(c, 3) for c in d.color) for d in ca.data]
+    r_nonzero = sum(1 for r, g, b, a in vals if r > 0.01)
+    g_zero = sum(1 for r, g, b, a in vals if g < 0.5)
+    fringe = sum(1 for r, g, b, a in vals if b > 0.5)
+    print(f"CHECK color samples={len(vals)} R>0.01: {r_nonzero}  G<0.5: {g_zero}  fringe B>0.5: {fringe}")
     print(f"CHECK R range: {min(v[0] for v in vals)} .. {max(v[0] for v in vals)}")
+    assert fringe > 0, "flame fringe flag (vertex color B) lost"
+    fringe_alpha = [a for r, g, b, a in vals if b > 0.5]
+    assert min(fringe_alpha) == 0.0 and max(fringe_alpha) == 1.0, "fringe edge fade lost"
 else:
-    print("CHECK NO COLOR ATTRIBUTES — FBX lost them")
+    raise AssertionError("FBX lost cloth/fringe vertex colors")
 
-SLOTS = ["MI_cns_cossacks_vodka_01_glass", "MI_cns_cossacks_vodka_01_02", "MI_molotov_rag"]
+SLOTS = [
+    "MI_cns_cossacks_vodka_01_glass", "MI_cns_cossacks_vodka_01_02",
+    "MI_molotov_rag", "MI_molotov_rag_fringe",
+]
 slot_names = [m.name.split(".")[0] if m else None for m in me.materials]
 assert slot_names == SLOTS, f"unexpected material slots {slot_names}"
+
+for polygon in me.polygons:
+    is_fringe = polygon.material_index == SLOTS.index("MI_molotov_rag_fringe")
+
+    for loop_index in polygon.loop_indices:
+        color_index = loop_index if ca.domain == "CORNER" else me.loops[loop_index].vertex_index
+        assert (ca.data[color_index].color[2] > 0.5) == is_fringe, "cloth and flame material sections mixed"
 
 # static twin: helpers stripped, same slots
 bpy.ops.import_scene.fbx(filepath=os.path.join(OUT_DIR, "SM_MolotovBottle.fbx"))

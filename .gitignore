@@ -6,6 +6,8 @@ build/
 
 # Asset pipeline build artifacts — pipeline.ps1 regenerates everything here
 mods/molotov-cocktail/asset-pipeline/out/
+mods/molotov-cocktail/zonekit/out/
+mods/holstered-detector/out/
 
 # Vanilla game assets (export with FModel) and generated files that embed vanilla data
 mods/molotov-cocktail/asset-pipeline/ref/

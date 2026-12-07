@@ -82,15 +82,22 @@ function Localizer.resolveTabs(templateTabs, lookup, fallbacks)
                 description = expand(templateEntry.description),
                 detailIcon = templateEntry.detailIcon,
                 facts = facts,
+                grid = templateEntry.grid,
+                group = templateEntry.group or "",
                 icon = templateEntry.icon,
                 id = templateEntry.id,
                 image = templateEntry.image,
                 name = expand(templateEntry.name),
                 sids = templateEntry.sids,
+                sortKey = templateEntry.sortKey or "",
             }
         end
 
         table.sort(entries, function(first, second)
+            if first.sortKey ~= second.sortKey then
+                return first.sortKey < second.sortKey
+            end
+
             local firstName, secondName = first.name:lower(), second.name:lower()
 
             if firstName ~= secondName then
@@ -104,6 +111,8 @@ function Localizer.resolveTabs(templateTabs, lookup, fallbacks)
             bulletsTitle = expand(templateTab.bulletsTitle),
             descriptionFirst = templateTab.descriptionFirst,
             entries = entries,
+            groupCollected = templateTab.groupCollected,
+            groupOwned = templateTab.groupOwned,
             id = templateTab.id,
             maskIcons = templateTab.maskIcons,
             title = expand(templateTab.title),

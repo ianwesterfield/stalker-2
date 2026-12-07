@@ -27,6 +27,12 @@ $EditorCmd = "$ZoneKit\Stalker2\Binaries\Win64\Stalker2ModEditor-Win64-Shipping-
 $RunUAT = "$ZoneKit\Engine\Build\BatchFiles\RunUAT.bat"
 $PluginDir = "$ZoneKit\Stalker2\Mods\MolotovBottle"
 $Junction = "$ZoneKit\Stalker2\Plugins\MolotovBottle"
+# the old raw Niagara bake copy; build_flame_atlas.py + editor_import_flame_atlas.py replace it
+$StaleFlameAtlas = "$PluginDir\Content\NS_MolotovRagFire_BakedAtlas_Texture2D_0.uasset"
+$StalePhysicsAsset = "$PluginDir\Content\SK_MolotovBottle_PhysicsAsset.uasset"
+# vanilla assets the plugin overrides live under its _STALKER2 mirror and cook into OverrideContent (remapped to /Game)
+$OverrideRoot = '/MolotovBottle/_STALKER2/'
+$OverrideSkeleton = "$PluginDir\Content\_STALKER2\SkeletalMeshes\weapons\grenades\RGD5\SKEL_RGD5.uasset"
 $Staged = @('NewContent', 'OverrideContent') | ForEach-Object {
   "$ZoneKit\Stalker2\SavedMods\Staged\MolotovBottle\Windows\$_\Windows\Stalker2\Mods\MolotovBottle\Content\Paks\Windows"
 }
@@ -67,13 +73,20 @@ if (-not $SkipPreviews) {
 if (-not $SkipEditor) {
   Stage 'HEADLESS EDITOR IMPORT'
   Assert-EditorClosed 'headless import saves SK/SM assets the GUI may hold dirty'
+  $atlasOutput = & python "$here\build_flame_atlas.py" 2>&1
+  $atlasOutput | ForEach-Object { "$_" }
+  if ($LASTEXITCODE -ne 0 -or -not ($atlasOutput -match 'FLAME_ATLAS_DONE')) {
+    Fail 'build_flame_atlas.py failed (needs art\rag_flame_bake.exr, opencv-python, numpy)'
+  }
+  Remove-Item -LiteralPath $StaleFlameAtlas -Force -ErrorAction SilentlyContinue
   $log = "$here\out\pipeline_editor.log"
-  # stale physics asset is removed on DISK before boot: EditorAssetLibrary
+  # stale physics asset and skeleton override are removed on DISK before boot: EditorAssetLibrary
   # delete_asset in the Shipping commandlet AV'd inside Force Delete (2026-11-02)
-  $stalePA = "$PluginDir\Content\SK_MolotovBottle_PhysicsAsset.uasset"
-  if (Test-Path $stalePA) {
-    Remove-Item $stalePA
-    Write-Host "pre-deleted stale physics asset (in-session delete crashes the commandlet)"
+  foreach ($stale in $StalePhysicsAsset, $OverrideSkeleton) {
+    if (Test-Path $stale) {
+      Remove-Item $stale
+      Write-Host "pre-deleted stale $(Split-Path $stale -Leaf) (in-session delete crashes the commandlet)"
+    }
   }
   # commandlet can't see Mods\ plugins: GSC's mod mount is GUI-only, so stage
   # the plugin the way GSC's own cook does — junction into Plugins\
@@ -87,7 +100,7 @@ if (-not $SkipEditor) {
   finally {
     cmd /c rmdir $Junction  # junction left behind = duplicate plugin at next GUI start
   }
-  Select-String -Path $log -Pattern 'HEADLESS_STEP|REIMPORT_QUEUED|Interchange import|slot \d|SLOTS_FIXED|\[fixsm\]|TEXT_IMPORT_DONE|HEADLESS_ALL_DONE' |
+  Select-String -Path $log -Pattern 'HEADLESS_STEP|REIMPORT_QUEUED|Interchange import|slot \d|SLOTS_FIXED|\[fixsm\]|RAG_ANIM|TEXT_IMPORT_DONE|FLAME_ATLAS_DONE|HEADLESS_ALL_DONE' |
   ForEach-Object Line
   if (Select-String -Path $log -Pattern 'Python script executed with errors' -Quiet) {
     Fail "editor python errored (see $log)"
@@ -95,28 +108,56 @@ if (-not $SkipEditor) {
   if (-not (Select-String -Path $log -Pattern 'HEADLESS_ALL_DONE' -Quiet)) {
     Fail "editor run ended without HEADLESS_ALL_DONE (see $log)"
   }
-  foreach ($sentinel in 'SLOTS_FIXED saved=True', 'SM_FIXED saved=True', 'PHYS_DONE', 'TEXT_IMPORT_DONE saved=True') {
+  $sentinels = 'SLOTS_FIXED saved=True', 'SM_FIXED saved=True', 'PHYS_DONE',
+    'RAG_ANIM_DONE override_saved=True mesh_saved=True', 'TEXT_IMPORT_DONE saved=True',
+    'FLAME_ATLAS_DONE /MolotovBottle/', 'RAG_GLOW_DONE saved=True', 'RAG_FRINGE_DONE saved=True',
+    'MOLOTOV_ANIMS_DONE saved=True'
+  foreach ($sentinel in $sentinels) {
     if (-not (Select-String -Path $log -Pattern $sentinel -SimpleMatch -Quiet)) {
       Fail "missing '$sentinel' (see $log)"
     }
   }
 }
 
+$sourceSync = Join-Path $here '..\zonekit\scripts\sync_source_assets.ps1'
+& $sourceSync -PluginName MolotovBottle
+
 if (-not $SkipCook) {
   Stage 'COOK'
   Assert-EditorClosed 'cook reads disk state — unsaved GUI edits will be missing from the pak'
   if (Test-Path $Junction) { cmd /c rmdir $Junction }  # cook mounts via -PluginPath; junction would double-mount
+  # an empty post-process AnimGraph outputs the reference pose and freezes the bottle, so gate on the pasted graph
+  $ragLog = "$here\out\pipeline_rag_anim.log"
+  New-Item -ItemType Junction -Path $Junction -Target $PluginDir | Out-Null
+  try {
+    & $EditorCmd $Uproject -run=pythonscript -script="$here\editor_verify_rag_anim.py" `
+      -stdout -FullStdOutLogOutput -unattended -nopause -nosplash *> $ragLog
+  }
+  finally {
+    cmd /c rmdir $Junction
+  }
+  Select-String -Path $ragLog -Pattern 'RAG_ANIM|\[rag-anim\]|LogBlueprint: (Error|Warning)|\[Compiler\]' | ForEach-Object Line
+  if (Select-String -Path $ragLog -Pattern 'LogBlueprint: Error|\[Compiler\].*Error' -Quiet) {
+    Fail "ABP_MolotovRag has compiler errors (see $ragLog)"
+  }
+  if (-not (Select-String -Path $ragLog -Pattern 'RAG_ANIM_VERIFIED' -SimpleMatch -Quiet)) {
+    Fail "ABP_MolotovRag not ready (see $ragLog)"
+  }
   $cookLog = "$here\out\pipeline_cook.log"
   $cookStart = Get-Date
   # Same split as the GUI's "Package mod": the game only merges a mod's
   # *_LocalizationDatabase from the OverrideContent container (remapped to /Game),
-  # so it is classified as an override and everything else as new content.
+  # so it is classified as an override, along with the vanilla assets mirrored
+  # under _STALKER2, and everything else as new content.
   New-Item -ItemType Directory -Path $Classified -Force | Out-Null
   $packages = Get-ChildItem "$PluginDir\Content" -Recurse -Filter *.uasset | ForEach-Object {
     '/MolotovBottle/' + $_.FullName.Substring("$PluginDir\Content\".Length).Replace('\', '/') -replace '\.uasset$'
   }
-  $overrides = $packages | Where-Object { $_ -like '*_LocalizationDatabase' }
-  if (@($overrides).Count -ne 1) { Fail "expected one *_LocalizationDatabase, found: $($overrides -join ', ')" }
+  $databases = $packages | Where-Object { $_ -like '*_LocalizationDatabase' }
+  if (@($databases).Count -ne 1) { Fail "expected one *_LocalizationDatabase, found: $($databases -join ', ')" }
+  $mirrored = $packages | Where-Object { $_.StartsWith($OverrideRoot) }
+  if (-not ($mirrored | Where-Object { $_ -like '*/SKEL_RGD5' })) { Fail 'SKEL_RGD5 override missing (run the editor step)' }
+  $overrides = @($databases) + @($mirrored)
   $overrides | Set-Content "$Classified\OverridePackages.txt"
   $packages | Where-Object { $_ -notin $overrides } | Set-Content "$Classified\NewPackages.txt"
   & $RunUAT GSCCookMod "-Project=$Uproject" "-PluginPath=$PluginDir\MolotovBottle.uplugin" `
@@ -141,6 +182,9 @@ if (-not $SkipCook) {
   $missing = $csvKeys | Where-Object { -not $dbText.Contains($_) }
   if ($missing) { Fail "cooked localization database lacks: $($missing -join ', ')" }
   Write-Host "localization database: $($cookedDb[0].FullName.Substring($CookedRoot.Length)) ($($csvKeys.Count) keys)"
+  $cookedSkeleton = Get-ChildItem "$CookedRoot\OverrideContent" -Recurse -Filter SKEL_RGD5.uasset -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTime -ge $cookStart }
+  if (-not $cookedSkeleton) { Fail 'OverrideContent cook produced no SKEL_RGD5 override (rag bones would be missing at runtime)' }
   Get-ChildItem $Staged | Select-Object Name, Length, LastWriteTime | Format-Table | Out-String | Write-Host
 }
 

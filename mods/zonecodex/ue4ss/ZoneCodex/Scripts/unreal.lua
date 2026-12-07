@@ -2,11 +2,15 @@ local UEHelpers = require("UEHelpers")
 
 local Unreal = {
     AK_STATICS = "/Script/AkAudio.Default__AkGameplayStatics",
+    BORDER_CLASS = "/Script/UMG.Border",
     CPP_MEDIATOR = "/Script/Stalker2.Default__CppMediator",
+    HORIZONTAL_BOX_CLASS = "/Script/UMG.HorizontalBox",
     IMAGE_CLASS = "/Script/UMG.Image",
     INTERNATIONALIZATION_LIBRARY = "/Script/Engine.Default__KismetInternationalizationLibrary",
+    ITEM_INFO_WIDGET = "/Game/GameLite/FPS_Game/UIRemaster/Inventory/W_ItemInfo.W_ItemInfo_C",
     LAYOUT_LIBRARY = "/Script/UMG.Default__WidgetLayoutLibrary",
     LOCALIZATION_NAMESPACE = "ST_S2BaseGameLocalization",
+    OVERLAY_CLASS = "/Script/UMG.Overlay",
     SCROLL_BOX_CLASS = "/Script/UMG.ScrollBox",
     SIZE_BOX_CLASS = "/Script/UMG.SizeBox",
     SPACER_CLASS = "/Script/UMG.Spacer",
@@ -60,6 +64,24 @@ function Unreal.createTextWidget(controller)
     local widget = library:Create(controller, class, controller)
 
     assert(Unreal.isValid(widget), "text widget creation failed")
+    return widget
+end
+
+-- A Blueprint widget (a W_..._C class path) owned by the player, loading its package if needed.
+function Unreal.createUserWidget(controller, classPath)
+    local library = StaticFindObject(Unreal.WIDGET_LIBRARY)
+    local class = StaticFindObject(classPath)
+
+    if not Unreal.isValid(class) and type(LoadAsset) == "function" then
+        pcall(LoadAsset, (classPath:gsub("%.[^./]+$", "")))
+        class = StaticFindObject(classPath)
+    end
+
+    assert(Unreal.isValid(library) and Unreal.isValid(class), classPath .. " unavailable")
+
+    local widget = library:Create(controller, class, controller)
+
+    assert(Unreal.isValid(widget), classPath .. " creation failed")
     return widget
 end
 
@@ -231,6 +253,44 @@ function Unreal.mousePosition()
     end
 
     return nil
+end
+
+-- Desktop pixels per Slate unit (the viewport's DPI scale); nil if unavailable.
+function Unreal.viewportScale()
+    local controller = Unreal.playerController()
+
+    if not controller then
+        return nil
+    end
+
+    local ok, scale = pcall(function()
+        return StaticFindObject(Unreal.LAYOUT_LIBRARY):GetViewportScale(controller)
+    end)
+
+    if not ok or type(scale) ~= "number" or scale <= 0 then
+        return nil
+    end
+
+    return scale
+end
+
+-- Whether the left mouse button is held, from the player's input state; nil when unreadable.
+function Unreal.isLeftMouseDown()
+    local controller = Unreal.playerController()
+
+    if not controller then
+        return nil
+    end
+
+    local ok, down = pcall(function()
+        return controller:IsInputKeyDown({ KeyName = FName("LeftMouseButton") })
+    end)
+
+    if not ok or type(down) ~= "boolean" then
+        return nil
+    end
+
+    return down
 end
 
 -- Viewport size in Slate units, which is what SetPositionInViewport(..., false) expects.

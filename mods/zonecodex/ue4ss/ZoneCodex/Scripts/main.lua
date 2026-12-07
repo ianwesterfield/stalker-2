@@ -3,7 +3,9 @@
 -- taken or disabled. Input queues plain intents; all UObject access stays on the game-thread poll.
 local ArchivePage = require("archive_page")
 local Catalog = require("catalog")
-local Inventory = require("inventory")
+local InventoryDrag = require("inventory_drag")
+local InventoryLayout = require("inventory_layout")
+local InventoryState = require("inventory_state")
 local Localizer = require("localizer")
 local Model = require("model")
 local Overlay = require("overlay")
@@ -14,6 +16,7 @@ assert(type(LoopInGameThreadWithDelay) == "function", "ZoneCodex requires UE4SS 
 
 local CLAIM_RETRY_SECONDS = 5
 local CULTURE_CHECK_SECONDS = 5
+local DRAG_POLL_MILLISECONDS = 33
 local MAX_QUEUED_INTENTS = 32
 local MAX_CLICK_MISS_LOGS = 20
 local POLL_MILLISECONDS = 100
@@ -22,11 +25,14 @@ local WHEEL_STEP = 3
 local MODIFIER_LABELS = { ALT = "Alt", CONTROL = "Ctrl", SHIFT = "Shift" }
 
 -- The Upgrades page's own sounds (BaseGame_UISounds): its category tabs post JournalTabSwitch
--- and picking an upgrade posts UpgradeItemSelect. Its scrolling is silent, so ours is too.
-local SOUND_ROOT = "/Game/_STALKER2/Audio/WwiseAudio/Events/UI/PDA/"
+-- and picking an upgrade posts UpgradeItemSelect. Its scrolling is silent, so ours is too. Grid
+-- pieces pick up and drop with the inventory's own sounds.
+local SOUND_ROOT = "/Game/_STALKER2/Audio/WwiseAudio/Events/UI/"
 local SOUNDS = {
-    select = SOUND_ROOT .. "SFX_UI_Upgrade/SFX_UI_Upgrade_Switch.SFX_UI_Upgrade_Switch",
-    tab = SOUND_ROOT .. "SFX_PDA_JournalTabSwitch.SFX_PDA_JournalTabSwitch",
+    pickup = SOUND_ROOT .. "Inventory/SFX_Inventory_Pickup_Item.SFX_Inventory_Pickup_Item",
+    place = SOUND_ROOT .. "Inventory/SFX_Inventory_Place_Item.SFX_Inventory_Place_Item",
+    select = SOUND_ROOT .. "PDA/SFX_UI_Upgrade/SFX_UI_Upgrade_Switch.SFX_UI_Upgrade_Switch",
+    tab = SOUND_ROOT .. "PDA/SFX_PDA_JournalTabSwitch.SFX_PDA_JournalTabSwitch",
 }
 
 local NAVIGATION_KEYS = {
@@ -54,9 +60,12 @@ local archive
 local archiveNotice
 local claimedBefore = false
 local clickMissLogs = 0
-local counts, countsReadAt, countsTabIndex
+local collectedLogged = false
 local detailLineCount = 0
+local inventoryState = InventoryState.new(modDirectory .. "\\save_extract.lua")
+local layout = InventoryLayout.load(modDirectory .. "\\inventory_layout.lua")
 local localizedCulture
+local loggedSave
 local needsRender = false
 local nextClaimAttempt = 0
 local nextCultureCheck = 0
@@ -132,7 +141,7 @@ local function localize(now)
     tabs, localizedCulture = resolved, culture
     view = Model.new(#tabs)
     view.tabIndex = tabIndex
-    needsRender, countsTabIndex = true, nil
+    inventoryState.readAt, needsRender = nil, true
     Unreal.log(
         string.format("text language %s: %d game strings, %d English fallbacks", culture, stats.localized, stats.fallback)
     )
@@ -167,7 +176,7 @@ local function openViewport(pdaOpen)
     end
 
     Overlay.show(controller, { lineHeight = config.LineHeight, tabCount = #tabs, visibleRows = config.VisibleRows })
-    needsRender, countsTabIndex = true, nil
+    inventoryState.readAt, needsRender = nil, true
 end
 
 local function claimArchive(bookView, now)
@@ -204,19 +213,168 @@ local function claimArchive(bookView, now)
     end
 
     closeViewport("moving to the PDA Archive tab")
-    ArchivePage.show(candidate, controller, { rows = config.ArchiveRows, tabTitles = titles })
+    ArchivePage.show(candidate, controller, { popupDelay = config.PopupDelaySeconds, rows = config.ArchiveRows, tabTitles = titles })
     Pda.hidePlaceholder(candidate)
     archive, claimedBefore = candidate, true
-    needsRender, countsTabIndex = true, nil
+    inventoryState.readAt, needsRender = nil, true
     noteArchive(nil)
     Unreal.log("added to the PDA Archive tab")
+end
+
+local layoutSaveLogged = false
+
+local function saveLayout()
+    local saved, saveError = layout:save()
+
+    if not saved and saveError and not layoutSaveLogged then
+        layoutSaveLogged = true
+        Unreal.log("inventory layout not saved (" .. saveError .. "); it lasts this session only")
+    end
+end
+
+local function playSound(name)
+    if config.Sounds then
+        Unreal.playSound(SOUNDS[name])
+    end
+end
+
+local gridDrag = InventoryDrag.new(layout, {
+    onDrop = function()
+        saveLayout()
+        playSound("place")
+    end,
+    onPickup = function()
+        playSound("pickup")
+    end,
+})
+
+local caliberNamesBySource = setmetatable({}, { __mode = "k" })
+
+-- Gun and ammo names per caliber across the whole tab, owned or not, for the item popup.
+local function caliberNames(tab)
+    local source = tab.source or tab
+    local names = caliberNamesBySource[source]
+
+    if names then
+        return names
+    end
+
+    local lists = { ammo = {}, guns = {} }
+
+    for _, item in ipairs(source.entries) do
+        local grid = item.grid
+
+        if grid and grid.caliber ~= "" then
+            local list = lists[grid.stack == 1 and "guns" or "ammo"]
+
+            list[grid.caliber] = list[grid.caliber] or {}
+            table.insert(list[grid.caliber], item.name)
+        end
+    end
+
+    names = { ammo = {}, guns = {} }
+
+    for kind, byCaliber in pairs(lists) do
+        for caliber, list in pairs(byCaliber) do
+            names[kind][caliber] = table.concat(list, ", ")
+        end
+    end
+
+    caliberNamesBySource[source] = names
+    return names
+end
+
+local splitGroupsBySource = setmetatable({}, { __mode = "k" })
+
+-- Whether a category's catalog has items for the side pane, owned or not, so its panes keep their
+-- widths as items come and go.
+local function hasSidePane(tab, group)
+    local source = tab.source or tab
+    local groups = splitGroupsBySource[source]
+
+    if not groups then
+        groups = {}
+
+        for _, item in ipairs(source.entries) do
+            if item.grid and item.grid.pane == 2 then
+                groups[item.group] = true
+            end
+        end
+
+        splitGroupsBySource[source] = groups
+    end
+
+    return groups[group] == true
+end
+
+-- Page grid items for placed pieces.
+local function gridItems(pieces, names)
+    local items = {}
+
+    for index, piece in ipairs(pieces) do
+        local grid = piece.entry.grid or { caliber = "", cost = 0, stack = 1, weight = 0 }
+        local isGun = grid.caliber ~= "" and grid.stack == 1
+
+        items[index] = {
+            caliber = piece.caliber,
+            count = piece.count,
+            equipped = piece.equipped,
+            height = piece.height,
+            icon = piece.entry.icon,
+            iconLayers = grid.iconLayers or {},
+            key = piece.key,
+            onPerson = piece.onPerson,
+            popup = {
+                ammo = isGun and names.ammo[grid.caliber] or "",
+                cost = grid.cost or 0,
+                description = piece.entry.description,
+                fitting = not isGun and grid.caliber ~= "" and names.guns[grid.caliber] or "",
+                name = piece.entry.name,
+                weight = grid.weight or 0,
+            },
+            width = piece.width,
+            x = piece.x,
+            y = piece.y,
+        }
+    end
+
+    return items
+end
+
+-- An inventory category's owned items, placed on its persistent grids: one filling the width,
+-- or a main grid with a side grid (throwables beside guns and ammo), each laid out on its own.
+local function gridContent(tab, entry, tabCounts, holdings)
+    local columns = ArchivePage.gridColumns(hasSidePane(tab, entry.group))
+    local names = caliberNames(tab)
+    local members, grids, panes = {}, {}, {}
+
+    for paneIndex = 1, #columns do
+        members[paneIndex] = {}
+    end
+
+    for _, member in ipairs(entry.members) do
+        local paneIndex = math.min(member.grid and member.grid.pane or 1, #columns)
+
+        table.insert(members[paneIndex], member)
+    end
+
+    for paneIndex, paneColumns in ipairs(columns) do
+        local key = paneIndex == 1 and entry.group or entry.group .. "/pane" .. paneIndex
+        local pieces = InventoryLayout.pieces(members[paneIndex], tabCounts or {}, paneColumns, holdings)
+        local rows = ArchivePage.gridRows(layout:arrange(key, pieces, paneColumns))
+
+        grids[paneIndex] = { columns = paneColumns, pieces = gridItems(pieces, names), rows = rows }
+        panes[paneIndex] = { columns = paneColumns, key = key, pieces = pieces, rows = rows }
+    end
+
+    saveLayout()
+    gridDrag:show({ category = entry.group, panes = panes })
+    return grids
 end
 
 local function navigate(intent)
     local rows = listRowCount()
     local detailLines = detailLineLimit()
-    local tabBefore = view.tabIndex
-
     if intent == "previousTab" or intent == "nextTab" then
         Model.switchTab(view, tabs, intent == "nextTab" and 1 or -1)
     elseif intent == "previousEntry" or intent == "nextEntry" then
@@ -233,10 +391,16 @@ local function navigate(intent)
     elseif intent == "click" then
         local kind, index, mouse = ArchivePage.clickTarget()
 
-        if kind == "tab" then
+        if kind == "cell" then
+            gridDrag:click(index)
+        elseif kind == "tab" then
+            gridDrag:cancel()
             Model.selectTab(view, tabs, index)
         elseif kind == "row" then
+            gridDrag:cancel()
             Model.selectRow(view, tabs, index, rows)
+        elseif gridDrag:isActive() then
+            gridDrag:cancel()
         elseif clickMissLogs < MAX_CLICK_MISS_LOGS then
             -- Clicks elsewhere on the PDA land here too; the position tells them apart.
             clickMissLogs = clickMissLogs + 1
@@ -245,25 +409,79 @@ local function navigate(intent)
         end
     end
 
-    if view.tabIndex ~= tabBefore then
-        countsTabIndex = nil
-    end
-
     needsRender = true
 end
 
+-- A grouped tab is rebuilt only when an entry changes section, so the selection and scroll hold
+-- still between refreshes. The first grouping starts at the top, under the first header.
+local function regroup(tabIndex, tabCounts)
+    local tab = tabs[tabIndex]
+    local grouped = Model.arrange(tab, tabCounts)
+
+    if grouped.arrangement == tab.arrangement then
+        return
+    end
+
+    local selected = tab.entries[view.selections[tabIndex]]
+    tabs[tabIndex] = grouped
+
+    if tab.arrangement == nil or not (selected and Model.selectEntry(view, tabs, selected.id, listRowCount())) then
+        view.selections[tabIndex], view.offsets[tabIndex] = 1, 0
+        Model.move(view, tabs, 0, listRowCount())
+    end
+
+    if tab.groupCollected and tabCounts and not collectedLogged then
+        collectedLogged = true
+        Unreal.log(
+            string.format(
+                "%s: %s (compare with PDA Statistics)",
+                grouped.title,
+                Model.listStatus(grouped, view, tabCounts, listRowCount())
+            )
+        )
+    end
+end
+
+-- One read of every tracked item feeds all tabs; grouped tabs re-arrange from the new snapshot.
 local function refreshCounts(now)
-    local tab = tabs[view.tabIndex]
-    local ok, result, errorMessage = pcall(Inventory.read, tab)
+    local clock = os.clock or function() return 0 end
+    local started = clock()
+    local ok = inventoryState:refresh(tabs, now)
+    local save = inventoryState.save
 
-    countsReadAt, countsTabIndex = now, view.tabIndex
+    report("inventory", inventoryState.errorMessage)
+    report("save extract", inventoryState.extractError)
 
-    if ok and result then
-        counts = result
-        report("inventory", nil)
-    else
-        counts = nil
-        report("inventory", tostring(ok and errorMessage or result))
+    if save and loggedSave ~= save.saveFile .. "@" .. save.savedAt then
+        local stashKinds, foundCount = 0, 0
+
+        for _ in pairs(save.stash) do
+            stashKinds = stashKinds + 1
+        end
+
+        for _ in pairs(save.found) do
+            foundCount = foundCount + 1
+        end
+
+        loggedSave = save.saveFile .. "@" .. save.savedAt
+        collectedLogged = false
+        Unreal.log(string.format("save extract: %s, %d stash kinds, %d blueprints found", save.saveFile, stashKinds, foundCount))
+    end
+
+    if ok and inventoryState.readCount == 1 then
+        Unreal.log(
+            string.format(
+                "inventory: read %d items in %.0f ms",
+                inventoryState.sidCount,
+                (clock() - started) * 1000
+            )
+        )
+    end
+
+    for tabIndex, tab in ipairs(tabs) do
+        if tab.groupCollected or tab.groupOwned then
+            regroup(tabIndex, inventoryState:counts(tab))
+        end
     end
 
     needsRender = true
@@ -273,13 +491,26 @@ local PAGE_CONTROLS = "Click, wheel or arrows: browse     PgUp/PgDn: page     Q/
 
 local function renderPage(tab, entry, tabCounts)
     local rows, lines = config.ArchiveRows, config.ArchiveDetailLines
-    local bodyLines = Model.detailBody(tab, entry, tabCounts, config.ArchiveDetailColumns)
+    local holdings = inventoryState:holdings(tab)
+    local bodyLines = Model.detailBody(tab, entry, tabCounts, config.ArchiveDetailColumns, holdings)
     local subtitle = tab.title
-    local carried = tabCounts and tabCounts[entry.id]
+    local owned = tabCounts and tabCounts[entry.id]
+    local grids = entry.members and ArchivePage.hasGrid() and gridContent(tab, entry, tabCounts, holdings) or nil
+
+    if not grids then
+        gridDrag:show(nil)
+    end
+
     local body
 
-    if carried and carried > 0 then
-        subtitle = subtitle .. "  |  Carried: " .. carried
+    if tab.groupCollected and tabCounts then
+        subtitle = subtitle .. ((tabCounts[entry.id] or 0) > 0 and "  |  Collected" or "  |  Not found yet")
+    elseif entry.members then
+        for _, fact in ipairs(entry.facts) do
+            subtitle = subtitle .. "  |  " .. fact[2]
+        end
+    elseif owned and owned > 0 then
+        subtitle = subtitle .. "  |  Owned: " .. owned
     end
 
     -- Mutants picture their render beside the text and keep the trophy part in the header.
@@ -298,6 +529,7 @@ local function renderPage(tab, entry, tabCounts)
         controls = PAGE_CONTROLS,
         detail = {
             body = body,
+            grids = grids,
             icon = headerIcon,
             image = entry.image,
             key = tab.id .. "/" .. entry.id,
@@ -305,6 +537,7 @@ local function renderPage(tab, entry, tabCounts)
             title = entry.name,
         },
         maskIcons = tab.maskIcons,
+        plainRows = tab.groupOwned,
         rows = Model.rowItems(tab, view, tabCounts, rows),
         selectedTab = view.tabIndex,
         status = tab.title .. "     " .. Model.listStatus(tab, view, tabCounts, rows),
@@ -313,7 +546,7 @@ end
 
 local function renderViewport(tab, entry, tabCounts)
     local rows = config.VisibleRows
-    local detailLines = Model.detailLines(tab, entry, tabCounts, config.DetailColumns)
+    local detailLines = Model.detailLines(tab, entry, tabCounts, config.DetailColumns, inventoryState:holdings(tab))
     local controls = "Left/Right tab   Up/Down select   PgUp/PgDn page   [ ] scroll details   " .. toggleLabel .. " close"
 
     detailLineCount = #detailLines
@@ -326,11 +559,13 @@ local function renderViewport(tab, entry, tabCounts)
     })
 end
 
+-- Selections compare by entry id, so regrouping a list under the cursor plays no sound.
 local function viewSnapshot()
     local tabIndex = view.tabIndex
+    local entry = tabs[tabIndex] and Model.selectedEntry(tabs, view)
 
     return {
-        selection = view.selections[tabIndex],
+        selection = entry and entry.id,
         tabIndex = tabIndex,
     }
 end
@@ -357,7 +592,13 @@ end
 
 local function render()
     local tab = tabs[view.tabIndex]
-    local tabCounts = tab.tracksInventory and counts or nil
+    local tabCounts = inventoryState:counts(tab)
+
+    -- Headers are never selected; a list regrouped elsewhere can leave the index on one.
+    if Model.selectedEntry(tabs, view).header then
+        Model.move(view, tabs, 0, listRowCount())
+    end
+
     local entry = Model.selectedEntry(tabs, view)
 
     if archive then
@@ -405,6 +646,7 @@ local function tick(now)
     local pageActive = archive ~= nil and pdaOpen and Pda.isArchiveActive(archive)
 
     if not pageActive then
+        gridDrag:cancel()
         ArchivePage.forgetHover()
     end
 
@@ -444,9 +686,7 @@ local function tick(now)
         return
     end
 
-    local isStale = countsTabIndex ~= view.tabIndex or now - countsReadAt >= config.RefreshSeconds
-
-    if tabs[view.tabIndex].tracksInventory and isStale then
+    if inventoryState:isStale(now, config.RefreshSeconds) then
         refreshCounts(now)
     end
 
@@ -456,6 +696,7 @@ local function tick(now)
 
     if pageActive then
         ArchivePage.updateHover()
+        needsRender = gridDrag:update() or needsRender
     end
 end
 
@@ -508,6 +749,20 @@ LoopInGameThreadWithDelay(POLL_MILLISECONDS, function()
         if not closed then
             Unreal.log("cleanup ERROR: " .. tostring(closeError))
         end
+    end
+
+    return false
+end)
+
+-- A carried piece follows the cursor faster than the main poll; idle otherwise.
+LoopInGameThreadWithDelay(DRAG_POLL_MILLISECONDS, function()
+    if gridDrag:isActive() then
+        local ok, errorMessage = pcall(function()
+            ArchivePage.updateHover()
+            needsRender = gridDrag:update() or needsRender
+        end)
+
+        report("drag", not ok and tostring(errorMessage) or nil)
     end
 
     return false

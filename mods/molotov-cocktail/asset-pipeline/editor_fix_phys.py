@@ -9,8 +9,8 @@ bone — and the created objects are reachable as package subobjects
 is exposed for the templates.
 
 Tuning:
-  - jnt_offset body: KINEMATIC anchor
-  - jnt_fuse.._04:   SIMULATED chain, gravity, collision off, mass tapering to
+  - jnt_offset + jnt_fuse: KINEMATIC bottle and mouth anchors
+  - jnt_fuse_01.._04: SIMULATED chain, gravity, collision off, mass tapering to
                      the hem, damping climbing to it -> cloth-like drape from
                      per-link pendulums, no runtime calls
   - constraints:     root cone 10deg (the mouth join must not gape), widening
@@ -117,11 +117,13 @@ try:
 except Exception as e:
     unreal.log_warning(f"[phys] anchor collision off: {e}")
 
-# chain bodies: simulated, no collision, light with a hem taper so the strip
-# hangs instead of wagging; damping climbs toward the hem to kill jitter
+# Keep the cloth's mouth on the bottle even during rapid camera turns; only the hanging links simulate.
 for i, bone in enumerate(CHAIN):
     bs = bodies[bone]
-    bs.set_editor_property("physics_type", unreal.PhysicsType.PHYS_TYPE_SIMULATED)
+    physics_type = (
+        unreal.PhysicsType.PHYS_TYPE_KINEMATIC if bone == FUSE else unreal.PhysicsType.PHYS_TYPE_SIMULATED
+    )
+    bs.set_editor_property("physics_type", physics_type)
     try:
         bs.set_editor_property(
             "collision_reponse", unreal.BodyCollisionResponse.BODY_COLLISION_DISABLED
@@ -189,7 +191,7 @@ for bone in CHAIN:
 # frame). The ROOT link stays tight — the rag visibly tore away from the mouth
 # when the single body had a 75-degree cone — and the cone widens down the
 # chain; cumulative travel still folds the strip right over. Linear axes are
-# explicitly LOCKED and projection snaps accumulated drift back every frame:
+# explicitly LOCKED and full linear projection snaps accumulated drift back every frame:
 # the two together are the join-gap fix. UE maps swing1=Z, swing2=Y, twist=X.
 PER_LINK = [(10.0, 4.0), (35.0, 8.0), (40.0, 10.0), (45.0, 12.0), (45.0, 12.0)]
 
@@ -233,16 +235,11 @@ for idx, acc in enumerate(accs):
             )
         except Exception as e:
             unreal.log_warning(f"[phys] {bone} linear lock: {e}")
-        for fn, args in (
-            ("set_projection_params", (acc, True, 0.5, 2.0)),
-            ("set_projection_enabled", (acc, True)),
-        ):
-            try:
-                getattr(lib, fn)(*args)
-                unreal.log(f"[phys] {bone} projection via {fn}")
-                break
-            except Exception:
-                pass
+        lib.set_projection_params(acc, True, 1.0, 1.0)
+        _, enabled, linear_alpha, angular_alpha = lib.get_projection_params(acc)
+        assert (enabled, linear_alpha, angular_alpha) == (True, 1.0, 1.0), (
+            f"PHYS_FAIL: {bone} projection readback {(enabled, linear_alpha, angular_alpha)}"
+        )
         tuned += 1
         unreal.log(f"[phys] {bone} tuned: swing1={s1} swing2={s2} twist={tw}")
     except Exception as e:

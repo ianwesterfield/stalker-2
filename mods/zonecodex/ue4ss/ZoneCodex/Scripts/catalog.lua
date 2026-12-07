@@ -18,16 +18,34 @@ local Unreal = require("unreal")
 ---@field description string
 ---@field detailIcon string Header icon when it differs from the list icon (a mutant's trophy part), or "".
 ---@field facts string[][]
+---@field grid ZoneCodexGridSize|nil Inventory-tab items only: footprint, stack size and caliber.
+---@field group string Section label a groupOwned tab lists the entry under, or "".
 ---@field icon string Texture2D object path, or "" when the game has no icon for it.
 ---@field id string
 ---@field image string Large picture beside the details (a mutant's render), or "".
 ---@field name string
 ---@field sids string[] Item prototype SIDs whose carried quantities this entry sums.
+---@field sortKey string Orders entries before their localized name (a blueprint's gear class), or "".
+---@field header boolean|nil A runtime section header row; never selected (see Model.arrange).
+---@field members ZoneCodexEntry[]|nil A runtime inventory category's owned items (see Model.groupOwned).
+---@field quantity integer|nil A runtime inventory category's total item count.
+
+---@class ZoneCodexGridSize
+---@field caliber string Ammo caliber a gun fires or a box holds ("A545"), or "".
+---@field cost number Coupons per item; 0 when unknown.
+---@field height integer Inventory cells.
+---@field iconLayers string[]|nil Attachment textures a gun comes with, drawn over its icon in order.
+---@field pane integer 1 for the main grid, 2 for the side grid (throwables and launcher rounds).
+---@field stack integer Most items per footprint; 1 for items that never stack.
+---@field weight number Kilograms per item; 0 when unknown.
+---@field width integer Inventory cells.
 
 ---@class ZoneCodexTab
 ---@field bulletsTitle string
 ---@field descriptionFirst boolean Lore-style tabs lead with the description, facts after it.
 ---@field entries ZoneCodexEntry[]
+---@field groupCollected boolean Carried entries list under a Collected header above the rest.
+---@field groupOwned boolean Only owned entries list, under a header per entry group.
 ---@field id string
 ---@field maskIcons boolean Icons are white masks (faction badges) drawn tinted.
 ---@field title string
@@ -78,6 +96,51 @@ local function isStringList(value)
     end
 
     return true
+end
+
+-- A whole number of cells or items, at least 1; anything else is nil.
+local function positiveInteger(value)
+    if type(value) ~= "number" or value < 1 then
+        return nil
+    end
+
+    return math.floor(value)
+end
+
+-- A valid grid size, or nil: the grid is optional, so bad data only drops the entry from it.
+local function gridSize(value)
+    if type(value) ~= "table" then
+        return nil
+    end
+
+    local width, height, stack = positiveInteger(value.width), positiveInteger(value.height), positiveInteger(value.stack)
+
+    if not (width and height and stack) then
+        return nil
+    end
+
+    local function amount(number)
+        return type(number) == "number" and number >= 0 and number or 0
+    end
+
+    local iconLayers = {}
+
+    for _, path in ipairs(type(value.iconLayers) == "table" and value.iconLayers or {}) do
+        if type(path) == "string" and path ~= "" then
+            iconLayers[#iconLayers + 1] = path
+        end
+    end
+
+    return {
+        caliber = type(value.caliber) == "string" and value.caliber or "",
+        cost = amount(value.cost),
+        height = height,
+        iconLayers = iconLayers,
+        pane = value.pane == 2 and 2 or 1,
+        stack = stack,
+        weight = amount(value.weight),
+        width = width,
+    }
 end
 
 local function isValidEntry(entry)
@@ -169,11 +232,12 @@ local function loadTabs(path)
 
             for entryIndex, entry in ipairs(tab.entries) do
                 if isValidEntry(entry) then
-                    -- Pictures are optional; older generated data has none.
-                    for _, field in ipairs({ "detailIcon", "icon", "image" }) do
+                    -- Pictures, groups and sort keys are optional; older generated data has none.
+                    for _, field in ipairs({ "detailIcon", "group", "icon", "image", "sortKey" }) do
                         entry[field] = type(entry[field]) == "string" and entry[field] or ""
                     end
 
+                    entry.grid = gridSize(entry.grid)
                     entries[#entries + 1] = entry
                 else
                     Unreal.log(string.format("invalid codex entry %s[%d]; skipping it", tab.title, entryIndex))
@@ -185,10 +249,12 @@ local function loadTabs(path)
                     bulletsTitle = type(tab.bulletsTitle) == "string" and tab.bulletsTitle or "",
                     descriptionFirst = tab.descriptionFirst == true,
                     entries = entries,
+                    groupCollected = tab.groupCollected == true,
+                    groupOwned = tab.groupOwned == true,
                     id = tostring(tab.id),
                     maskIcons = tab.maskIcons == true,
                     title = tab.title,
-                    tracksInventory = tab.tracksInventory == true,
+                    tracksInventory = tab.tracksInventory == true or tab.groupCollected == true or tab.groupOwned == true,
                 }
             end
         else

@@ -4,10 +4,14 @@ import bpy
 import bmesh
 import math
 import os
+import sys
 from mathutils import Matrix, Vector
 
 EXPORTS = r"C:\Tools\FModel\Output\Exports"
 HERE = os.path.dirname(os.path.abspath(__file__))
+# blender -P doesn't put the script's folder on sys.path
+sys.path.insert(0, HERE)
+from flame_atlas_layout import FRINGE_MARGIN_V, FRINGE_RISE_METERS, FRINGE_TOP_FADE_METERS  # noqa: E402
 # Vanilla game asset, not committed: export it with FModel into ref/ (gitignored).
 RGD5_FBX = os.path.join(
     HERE,
@@ -170,6 +174,8 @@ def make_distinct(mat, rgba):
 
 
 make_distinct(rag_mat, (0.08, 0.07, 0.06, 1.0))
+fringe_mat = bpy.data.materials.new("MI_molotov_rag_fringe")
+make_distinct(fringe_mat, (0.0, 0.0, 0.0, 1.0))
 rag_parts = []
 
 # --- rag plug: cloth stuffed into the mouth, bulging out ---
@@ -256,6 +262,7 @@ for i in range(1, n_hang + 1):
     rows.append((hang_origin + hang_dir * arc_len, hw, False))
 
 cols = 15
+RAG_THICKNESS = 0.005
 # drape character: texture-scale folds only — macro bends (cup, sway) belong to
 # the physics chain
 RIPPLE = 0.0032  # wavy folds, distributed up the sheet
@@ -311,7 +318,7 @@ if mean_out < 0:
     tail.data.update()
 
 solid = tail.modifiers.new("solid", "SOLIDIFY")
-solid.thickness = 0.005
+solid.thickness = RAG_THICKNESS
 solid.offset = 1  # thicken away from the glass: the sim surface rests on it
 with bpy.context.temp_override(
     object=tail, active_object=tail, selected_objects=[tail]
@@ -349,9 +356,69 @@ for i, vtx in enumerate(tail.data.vertices):
     sgn = 1.0 if vtx.normal.dot(radial_v) >= 0 else 0.0
     tail_col.data[i].color = (hang, sgn, 0.0, 1.0)
 
+# --- flame fringe: a flame-only sheet through the middle of the cloth slab that
+# reaches past both hems and above the lip, so the flipbook wraps the rag in
+# tongues instead of stopping at its edges. Its UVs continue the cloth's
+# along the hang line and past V=0..1 at the sides. A separate unlit masked material keeps
+# the cloth opaque; vertex alpha fades the fringe before its hard boundaries.
+fringe_top_t = -FRINGE_RISE_METERS
+fringe_rows = [fringe_top_t + (hang_len - fringe_top_t) * i / 40 for i in range(41)]
+fringe_cols = 21
+fringe_reach = 1 + 2 * FRINGE_MARGIN_V
+fringe_verts, fringe_faces, fringe_uvs, fringe_fades = [], [], [], []
+
+for t in fringe_rows:
+    center = hang_origin + hang_dir * t
+    half_width = 0.012 + (rag_w / 2 - 0.012) * min(1.0, max(0.0, t) / 0.04)
+    g = max(0.0, min(1.0, (top_z - center.z) / hang_len))
+
+    for k in range(fringe_cols):
+        s = (k / (fringe_cols - 1) * 2 - 1) * fringe_reach
+        # past the hems the sheet runs on flat from the edge fold
+        s_cloth = max(-1.0, min(1.0, s))
+        r_off = (
+            RIPPLE * math.sin(s_cloth * 2.5 * math.pi + 0.6)
+            + 0.0015 * math.sin(9.0 * center.z / hang_len) * math.sin(3.1 * s_cloth + 1.7)
+        ) * g + RAG_THICKNESS / 2
+        z_off = -CORNER * s_cloth * s_cloth * g * g
+        p = center + tangent_v * (half_width * s) + radial_v * r_off
+        fringe_verts.append((p.x, p.y, p.z + z_off))
+        fringe_uvs.append(((arc[5] + t) / arc[-1], (s + 1) / 2))
+        side_fade = min(1.0, max(0.0, (fringe_reach - abs(s)) / (fringe_reach - 1)))
+        top_fade = min(1.0, max(0.0, (t - fringe_top_t) / FRINGE_TOP_FADE_METERS))
+        fringe_fades.append(side_fade * top_fade)
+
+for i in range(len(fringe_rows) - 1):
+    for k in range(fringe_cols - 1):
+        a = i * fringe_cols + k
+        fringe_faces.append((a, a + 1, a + fringe_cols + 1, a + fringe_cols))
+
+fringe_mesh = bpy.data.meshes.new("rag_fringe")
+fringe_mesh.from_pydata(fringe_verts, [], fringe_faces)
+fringe_uv = fringe_mesh.uv_layers.new(name="UVMap")
+
+for loop in fringe_mesh.loops:
+    fringe_uv.data[loop.index].uv = fringe_uvs[loop.vertex_index]
+
+for p in fringe_mesh.polygons:
+    p.use_smooth = True
+
+fringe_col = fringe_mesh.color_attributes.new(name="Col", type="FLOAT_COLOR", domain="POINT")
+
+for i, vtx in enumerate(fringe_mesh.vertices):
+    hang = min(1.0, max(0.0, (plumb_z - vtx.co.z) / 0.10))
+    fringe_col.data[i].color = (hang, 1.0, 1.0, fringe_fades[i])
+
+fringe_mesh.update()
+fringe = bpy.data.objects.new("rag_fringe", fringe_mesh)
+bpy.context.collection.objects.link(fringe)
+fringe.vertex_groups.new(name="rag_fringe").add(range(len(fringe_verts)), 1.0, "REPLACE")
+rag_parts.append(fringe)
+print(f"TRACE fringe: rows={len(fringe_rows)} top_t={fringe_top_t:.4f} reach={fringe_reach:.2f}")
+
 for part in rag_parts:
     part.data.materials.clear()
-    part.data.materials.append(rag_mat)
+    part.data.materials.append(fringe_mat if part == fringe else rag_mat)
 
 # bake rag transforms
 bpy.context.view_layer.update()
@@ -429,6 +496,7 @@ def assign_chain_weights(part):
 
 
 assign_chain_weights(tail)
+assign_chain_weights(fringe)
 bpy.ops.object.select_all(action="DESELECT")
 bottle.select_set(True)
 for part in rag_parts + helper_parts:
@@ -542,6 +610,47 @@ bpy.ops.export_scene.fbx(
     bake_anim=False,
 )
 print(f"exported {fbx_path}")
+
+# Niagara samples all triangles, so give it only the hanging cloth, with the original skin weights.
+rag_spawn = bottle.copy()
+rag_spawn.data = bottle.data.copy()
+rag_spawn.name = "SK_MolotovRagSpawn"
+bpy.context.collection.objects.link(rag_spawn)
+tail_groups = {group.index for group in rag_spawn.vertex_groups if group.name in CHAIN[1:]}
+helper_group = rag_spawn.vertex_groups["phys_helper"].index
+# the fringe is flame, not cloth: sprites spawned off it would float beside the rag
+fringe_group = rag_spawn.vertex_groups["rag_fringe"].index
+geometry = bmesh.new()
+geometry.from_mesh(rag_spawn.data)
+weights = geometry.verts.layers.deform.active
+bmesh.ops.delete(
+    geometry,
+    geom=[
+        vertex for vertex in geometry.verts
+        if helper_group in vertex[weights] or fringe_group in vertex[weights]
+        or not tail_groups.intersection(vertex[weights].keys())
+    ],
+    context="VERTS",
+)
+assert 0 < len(geometry.faces) < len(bottle.data.polygons), "rag spawn mesh must contain only the tail"
+geometry.to_mesh(rag_spawn.data)
+geometry.free()
+bottle.select_set(False)
+rag_spawn.select_set(True)
+rag_spawn_path = os.path.join(OUT_DIR, "SK_MolotovRagSpawn.fbx")
+bpy.ops.export_scene.fbx(
+    filepath=rag_spawn_path,
+    use_selection=True,
+    object_types={"ARMATURE", "MESH"},
+    add_leaf_bones=False,
+    mesh_smooth_type="FACE",
+    use_tspace=True,
+    apply_unit_scale=True,
+    apply_scale_options="FBX_SCALE_NONE",
+    bake_anim=False,
+)
+bpy.data.objects.remove(rag_spawn, do_unlink=True)
+print(f"exported {rag_spawn_path}")
 
 # --- static twin for world/thrown/ground mesh (same cm-baked data, no armature) ---
 # strip the phys helpers first: box collision + bounds must hug the bottle

@@ -1,5 +1,6 @@
 # Render turnaround previews of the built molotov bottle.
 # Run: blender -b out/molotov_bottle.blend -P preview_render.py
+import bmesh
 import bpy
 import math
 import os
@@ -8,6 +9,20 @@ from mathutils import Vector
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
 
 bottle = bpy.data.objects["SK_MolotovBottle"]
+
+# The flame fringe only shows through the game's masked material; here it would be a cloth-coloured sheet.
+fringe_group = bottle.vertex_groups.get("rag_fringe")
+
+if fringe_group:
+    fringe_mesh = bmesh.new()
+    fringe_mesh.from_mesh(bottle.data)
+    deform = fringe_mesh.verts.layers.deform.active
+    bmesh.ops.delete(
+        fringe_mesh, geom=[v for v in fringe_mesh.verts if fringe_group.index in v[deform]], context="VERTS"
+    )
+    fringe_mesh.to_mesh(bottle.data)
+    fringe_mesh.free()
+
 center = sum((bottle.matrix_world @ Vector(c) for c in bottle.bound_box), Vector()) / 8
 
 # distinct viewport colors per slot

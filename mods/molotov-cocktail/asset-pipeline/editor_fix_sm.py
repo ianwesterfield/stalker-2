@@ -1,5 +1,5 @@
 # Fix SM_MolotovBottle after import: droop-friendly build settings, assign all
-# 3 material slots by name, add simple collision, SAVE TO DISK, audit slots.
+# cloth and flame-fringe material slots by name, add simple collision, SAVE TO DISK, audit slots.
 # Run in editor Output Log:  py "<this file>"
 import unreal
 
@@ -10,6 +10,7 @@ ASSIGN = {
     "MI_cns_cossacks_vodka_01_glass": f"{GAME_MATS}/MI_cns_cossacks_vodka_01_glass",
     "MI_cns_cossacks_vodka_01_02": f"{GAME_MATS}/MI_cns_cossacks_vodka_01_02",
     "MI_molotov_rag": f"{PLUGIN}/M_MolotovRag",
+    "MI_molotov_rag_fringe": f"{PLUGIN}/M_MolotovRagFringe",
 }
 
 sm = unreal.EditorAssetLibrary.load_asset(SM_PATH)

@@ -27,6 +27,10 @@ return {
     -- Ctrl+E avoids function keys, which are awkward over Remote Desktop.
     Modifier = "CONTROL",
 
+    -- Seconds the cursor must rest on an inventory grid item before its item popup shows;
+    -- moving restarts the wait. 0 shows it at once.
+    PopupDelaySeconds = 2,
+
     -- How often carried counts are re-read from the active save while shown, in seconds.
     RefreshSeconds = 2,
 

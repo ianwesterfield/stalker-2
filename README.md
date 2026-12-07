@@ -4,13 +4,14 @@ Projects here:
 
 | Project               | What                                                                                                                                                            | Status                                           |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| **Molotov Cocktail**  | Throwable molotov: impact detonation, ground fire, burn DoT, hand-authored bottle                                                                               | Playable, iterating on polish                    |
+| **Molotov Cocktail**  | Throwable molotov: impact detonation, ground fire, burn DoT, hand-authored bottle, crafting from the inventory menu ([details](#molotov-cocktail))             | Standalone, pak-only; verified in game without UE4SS or ReShade |
 | **ZoneLink**          | Co-op presence experiment — see each other as stalker puppets ([details](#zonelink--co-op-presence-experimental))                                               | Tier A ghost verified                            |
 | **ZoneXM**            | Conversation awareness for your own music — ducks Windows audio when the Zone demands attention ([details](#zonexm--conversation-awareness-for-external-music)) | Working: gunfire, mutants, dialogue              |
 | **QuestStash**        | Quest-item transfers through personal stash context menus ([details](#queststash--quest-items-in-personal-stashes))                                             | Personal-stash deposit/retrieval verified by Ian |
 | **English Zone port** | Workshop English signage mod ported from UE 5.1 to 2.1.0 / UE 5.5 ([details](mods/english-zone/README.md))                                                      | 471 assets, in-game verified                     |
 | **ZoneAtlas**         | Cycle PDA map styles in-game (vanilla satellite, Topographic, Topographic Dark...) with a hotkey ([details](#zoneatlas--switch-pda-map-styles-in-game))         | Working in-game; auto-sync at launch, MCM cycle  |
-| **ZoneCodex**         | PDA encyclopedia of artifacts, consumables, mutants, and factions, generated   from game data ([details](#zonecodex--pda-encyclopedia))             | Mock-tested; awaiting in-game validation         |
+| **ZoneCodex**         | PDA encyclopedia of inventory, artifacts, consumables, mutants, factions, and blueprints, generated   from game data ([details](#zonecodex--pda-encyclopedia))             | Mock-tested; awaiting in-game validation         |
+| **Holstered Detector** | Stow the artifact detector without closing it (Mouse 5 / D-pad Down + detector) and it keeps beeping; key, gamepad modifier, volume and on/off in S2MM; Zone Kit Blueprint mod ([details](mods/holstered-detector/README.md)) | Registration paste fixed, stale S2MM removed; awaiting in-game test |
 
 ## Layout
 
@@ -83,14 +84,14 @@ the game while MCM opened.
 
 ## ZoneCodex — PDA encyclopedia
 
-ZoneCodex adds a tabbed master/detail codex to the PDA's **Archive** tab: **Artifacts**,
-**Consumables**, **Mutants**, and **Factions**. The game ships that tab hidden,
+ZoneCodex adds a tabbed master/detail codex to the PDA's **Archive** tab: **Inventory**,
+**Artifacts**, **Consumables**, **Mutants**, **Factions**, and **Blueprints**. The game ships that tab hidden,
 with an "In Progress" placeholder page. ZoneCodex shows the tab and fills the page, and the
 game's own "Archive" label is kept. Reach it like any PDA page, with **Q/E** or a click.
 
 The page is laid out like the PDA's **Upgrades** page. Category buttons, built like the Upgrades
 buttons with rounded end caps and centred labels, sit over a framed list of
-entries, each with its inventory icon, name, and a subtitle with the carried count and key facts.
+entries, each with its inventory icon, name, and a subtitle with the owned count and key facts.
 The detail pane shows the selected entry's icon, title, and text, and a bottom bar shows the
 list position and controls. Long text scrolls in a panel styled like the PDA's Notes page, with
 a thin scrollbar when it overflows. Mutants show their PDA Statistics render beside the text and
@@ -111,6 +112,42 @@ Ctrl+E avoids function keys, which are awkward over Remote Desktop.
 
 Everything shown is generated from the game's own data, with no hand-written text:
 
+- Inventory lists the categories Skif owns something in, carried or in his personal stash:
+  Weapons & Ammo, Armor,
+  Attachments, Artifacts, Consumables, Equipment, Mutant Parts, and Miscellaneous. The list is
+  plain text, without icons. Each category's detail is an inventory grid filling the page's
+  width, with every item at its vanilla
+  footprint (`ItemGridWidth` × `ItemGridHeight`). Weapons and armor take one footprint per copy;
+  stackable items split into stacks of `MaxStackCount`, with the count in the corner, and repeated
+  artifacts, binoculars, detectors and NVGs stack in one piece the same way. Guns and
+  ammo share one grid: hovering a gun lights up the ammo it fires, and hovering ammo lights up
+  every gun that takes it, matched by caliber (the weapon's `GeneralWeaponSetup` →
+  `AmmoCaliber`, the ammo's `Caliber`). Grenades and underbarrel launcher rounds (VOG-25, 40mm)
+  get a narrow grid of their own to the right, so guns and ammo are arranged apart from
+  throwables; a piece can't move between the two grids. Armor keeps suits and helmets in one
+  grid. DLC gear (pre-order, Deluxe and Ultimate suits and
+  guns) comes from each edition's `DLCGameData`, so it appears only if the build machine's game
+  has those paks.
+  Items Skif doesn't carry (only in his stash) are dimmed. A stack split between him and the
+  stash reads `x / y`: the count he carries, then the count in the stash, dimmed. Counts sit on
+  a dark plate so they read over the icon.
+  Pieces are filled with the cells' own color, so a piece
+  hides the grid lines under it and reads as one tile, and each grid scrolls with the wheel.
+  Guns show the attachments and magazine they come with (the Texan's sight, laser, grip and
+  muzzle brake), composed from the same layers the vanilla inventory draws. These are the
+  factory attachments; ones Skif fitted himself aren't read from the save, so they don't show.
+  Resting the cursor on a piece for `PopupDelaySeconds` (default 2) shows the game's own item
+  popup (`W_ItemInfo`) on the piece's left (its right only near the left edge), with its name,
+  description, price, weight, and the ammo it fires or the guns it fits. Equipped gear is in the
+  grid too, counted as carried.
+  New items take the first free cell, gun first and then its ammo. Pieces can be rearranged:
+  hold the button and drag a piece to another cell (drag only; a click moves nothing).
+  A ghost of the carried piece follows the cursor, and its landing footprint shows green where it
+  fits and red where it would collide; a drop that doesn't fit puts it back. The vanilla
+  inventory pickup and place sounds play. Every piece keeps its
+  cell across refreshes and game sessions, saved in `ue4ss\Mods\ZoneCodex\inventory_layout.lua`.
+  Delete that file to re-pack the grid; `deploy-zonecodex.ps1 -Remove` deletes it too.
+  This layout is the codex's own; it doesn't move anything in the game's real backpack.
 - Artifacts and consumables come from `ItemPrototypes.cfg`, after inheritance is resolved. Each
   shows its localized name, description, anomaly, and inventory icon, plus the visible effects
   from `EffectPrototypes.cfg`. Effect names come from localization.
@@ -122,45 +159,89 @@ Everything shown is generated from the game's own data, with no hand-written tex
   so the lore is a curated list of the game's own loading-screen tips and location descriptions
   that describe each faction. No web or fan text is used; GSC's site has no per-faction lore.
   Badges come from the game's `FactionIconsDataTable`, which the build exports on first run.
+- Blueprints are the 77 that the PDA Statistics page counts (`Statistics.cfg` `Blueprints.Items`).
+  Each row is one blueprint, named after the weapon or armor it fits (`FittingWeaponsSIDs`) and
+  subtitled with its class and the upgrades it unlocks (`UpgradePrototypes.cfg`
+  `RequiredItemPrototypeSIDs`). The class is the PDA's own Handguns / Weapons / Armor / Helmets
+  label, chosen by the gear's equipment slot. Weapons show their PDA Statistics render. The list
+  puts a **Collected n / N** section header above the blueprints you have, then a **Not yet
+  found** header above the rest, each sorted by class and then name. Headers are labels and are
+  skipped by selection, clicks, and hover. Where a blueprint is found is deliberately left out.
 - There is no Field Guide tab; the PDA's own **Tutorial** tab already has those notes.
 
 All game text follows the game's language. The generator writes localization keys plus English
 fallbacks, and in game ZoneCodex looks each key up in the current language, re-resolving when the
 language changes. `UE4SS.log` reports it as `text language <culture>: N game strings, M English
-fallbacks`. ZoneCodex's own labels (tab titles, "Starting standing", controls) stay in English.
+fallbacks`. ZoneCodex's own labels (tab titles, "Starting standing", section headers, controls)
+stay in English.
 
-Tracked tabs show what you **carry right now** in the active save: "Carried xN" on the list row,
-"Carried now" in the detail, and "carrying X of N" in the bottom bar. Counts come from
-`CppMediator.GetItemsCountInInventory`, refresh every `RefreshSeconds`, and refresh again
-whenever you switch tabs.
+Tracked tabs show what Skif **owns**: what he carries right now plus what his personal stash
+held at the last save. The list row shows "Owned xN", the detail splits it into "Carried" and
+"In stash" (with the save's time), and the bottom bar shows "owning X of N"; the Inventory grid
+notes each item's stashed share. Carried counts come live from
+`CppMediator.GetItemsCountInInventory`. One shared snapshot of every tracked item is read every
+`RefreshSeconds` while the codex is open, and all tabs take their counts from it, so switching
+tabs doesn't re-read. `UE4SS.log` reports the first read as `inventory: read N items in X ms`.
+Blueprints show as **Collected** or **Not found yet**, and the bottom bar shows "collected X of
+N". A blueprint you pick up moves into the Collected section once the game next saves, and the
+selection stays on the entry you were reading. `UE4SS.log` logs the count as `Blueprints:
+collected X of N (compare with PDA Statistics)` after each new save.
+
+Stash contents and found blueprints come from **ZoneCodexSave.asi**, a small native plugin that
+reads the save files. The game API can't see the stash, and it reports 0 for blueprints because
+they are hidden inventory items. Whenever the game writes a save, the plugin decodes the newest
+slot save and `CampaignsSave.sav` with the game's own built-in Oodle decompressor, so no
+third-party library ships with the mod. It then writes `ue4ss\Mods\ZoneCodex\save_extract.lua`:
+item counts in Skif's backpack, his equipped gear, his personal stash, and every blueprint
+picked up. It only reads
+save files and never writes them. `ZoneCodexSave.log` beside the game executable reports each
+extract, and `UE4SS.log` reports `save extract: <file>, N stash kinds, M blueprints found`.
+Without the plugin, or without an ASI loader, ZoneCodex counts carried items only and every
+blueprint shows as not found.
 
 ```powershell
-.\shared\scripts\extract-gamedata.ps1          # once per game update: decoded cfgs + Game.en.csv
+.\shared\scripts\extract-gamedata.ps1          # once per game update: decoded cfgs (base + DLC) + Game.en.csv
 .\mods\zonecodex\scripts\build-zonecodex.ps1   # -> build\zonecodex\codex_data.lua (ignored)
+.\mods\zonecodex\scripts\build-zonecodex-native.ps1  # optional: tests + ZoneCodexSave.asi (VS C++ tools)
 .\mods\zonecodex\scripts\deploy-zonecodex.ps1  # game closed; needs UE4SS already installed
 .\mods\zonecodex\scripts\deploy-zonecodex.ps1 -Remove
 ```
 
 `codex_data.lua` contains vanilla text, so it is regenerated locally and never committed.
-Deploy copies only `ue4ss\Mods\ZoneCodex`; it does not touch UE4SS, its signatures, or other
-mods. Settings live in `ue4ss\ZoneCodex\Scripts\config.lua`:
+Deploy copies `ue4ss\Mods\ZoneCodex`, plus `ZoneCodexSave.asi` into the game's `Win64` folder
+when it is built and an ASI loader (`winhttp.dll`) is already there. QuestStash's deploy script
+installs the pinned Ultimate ASI Loader with `-InstallLoader`. Deploy does not touch UE4SS, its
+signatures, the loader, or other mods; `-Remove` removes the mod folder and the plugin. Settings
+live in `ue4ss\ZoneCodex\Scripts\config.lua`:
 
 - `UseArchiveTab`: use the PDA's Archive tab; `false` uses only the overlay.
 - `Key` and `Modifier`: the overlay toggle, default `E` and `CONTROL`. Set `Modifier = ""` for a
   bare key.
 - `RequirePda`: the overlay only opens while the PDA is shown.
-- `Sounds`: play the Upgrades page's tab and selection sounds on the Archive tab.
+- `Sounds`: play the Upgrades page's tab and selection sounds, and the inventory's pickup and
+  place sounds, on the Archive tab.
 - `ArchiveRows`, `ArchiveDetailColumns`: the Archive tab's list rows and detail wrap width.
   `ArchiveDetailLines` is the detail height only if the scroll panel can't be built.
 - `VisibleRows`, `LineHeight`, `DetailColumns`: the overlay's list and detail height, line
   spacing, and detail wrap width.
-- `RefreshSeconds`: how often carried counts refresh.
+- `RefreshSeconds`: how often carried counts and the save extract are re-read.
+- `PopupDelaySeconds`: how long the cursor rests on an inventory piece before its item popup
+  shows; `0` shows it at once.
 
 Known limits:
 
-- Counts cover only what you are carrying. Stash contents, items found earlier, collection
-  progress, and live reputation are not available from this API. Faction standings are the
-  game-start values.
+- Stash counts and found blueprints are as of the **newest save file**, not live. Items moved
+  between backpack and stash since then can show in both places until the next save, and a
+  blueprint picked up shows once the game saves again. If you load an older save, or play
+  another profile, the extract follows whichever save was written last.
+- The game API doesn't count equipped gear, so equipped items come from the save as well. Gear
+  equipped or unequipped since the last save can be counted twice or missing until the next save.
+- The item popup is the vanilla widget filled by ZoneCodex, so it shows only what the codex
+  knows: there is no durability, upgrade, or stat block.
+- ZoneCodexSave.asi finds Oodle by the game's own error text and checks the function's prologue
+  before calling it. If a game patch changes either, the plugin logs `DISABLED` and ZoneCodex
+  falls back to carried counts. Its save layout was verified on Steam 2.1.0 saves.
+- Live reputation is not available, so faction standings are the game-start values.
 - Anomaly prototypes have no localized names, so there is no anomaly tab. Anomalies appear as
   artifact facts. Factions have no localized descriptions, hence the curated lore.
 - The codex lists everything in the game data, including spoilers.
@@ -230,6 +311,10 @@ a throwable **Molotov Cocktail** (`GrenadeMolotov`) with impact detonation, grou
 burn-over-time, a hand-authored bottle with a burning rag — and bartender stock, because
 there was already this much vodka lying around.
 
+The mod is **standalone**. It ships as pak files only and needs no UE4SS, script extender,
+ReShade or any other mod. A full play-through of throwing, fire, crafting and the menu action
+passed with UE4SS and ReShade disabled (December 2026).
+
 ## Architecture: three cooperating layers
 
 All under [mods/molotov-cocktail/](mods/molotov-cocktail/):
@@ -238,7 +323,9 @@ All under [mods/molotov-cocktail/](mods/molotov-cocktail/):
 | ----------------- | -------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------- |
 | Game-data overlay | [pak/](mods/molotov-cocktail/pak/)                             | `MolotovCocktail_P.pak` → `Content/Paks/~mods`              | Item/explosion/trade/mesh prototypes, localization                  |
 | Custom asset      | [asset-pipeline/](mods/molotov-cocktail/asset-pipeline/)       | `MolotovBottle` Zone Kit plugin paks → `Mods/MolotovBottle` | Skeletal bottle + rag + flame (in-hand), static twin (world/thrown) |
-| Runtime behavior  | [ue4ss/MolotovFire/](mods/molotov-cocktail/ue4ss/MolotovFire/) | UE4SS Lua → `Binaries/Win64/ue4ss/Mods`                     | Impact detonation, ground fire patches, fuse fallback               |
+| Runtime behavior  | [zonekit/](mods/molotov-cocktail/zonekit/)                    | `MolotovFire` Zone Kit plugin paks → `Content/Paks/~mods/MolotovFire` | Impact detonation, ground fire, held-rag effects, inventory crafting |
+
+All three are built from this folder, and nothing else is needed at runtime.
 
 ## Game-data overlay (cfg pak)
 
@@ -276,66 +363,74 @@ Techniques worth stealing:
   output is float3 — take alpha from the dedicated `A` pin or the cook's shader translation fails
   (the editor won't warn you).
 
-## Runtime behavior (UE4SS)
+## Runtime behavior (Zone Kit)
 
-[MolotovFire](mods/molotov-cocktail/ue4ss/MolotovFire/Scripts/): impact detonation via the grenade's hit
-event (vanilla `BP_grenade` is timer-only), ground fire patches spawned from `BP_BonFire` with
-staggered lifetimes, soft-landing fuse fallback, the burning-rag fire itself
-(`NS_Character_Fire` attached to `jnt_fuse`, doused on throw), the rag physics kick
-(pooled weapon meshes never create physics state on their own), the in-flight rag droop (pins
-`M_MolotovRag`'s `DroopStrength` on the thrown static twin),
-and two field rules: **menu crafting** (right-click vodka or bandages in the backpack while carrying
-vodka and a bandage and a **Make Molotov** entry joins the context menu; one click spends one
-of each and wraps a bottle) and a **hold singe** — while the
-rag burns in hand you slowly lose HP (~0.33 HP/s, floored so it can't kill you), applied with
-`Obj:ForceSetHP` so it lands silently. Every damage-typed route drags its own feedback along:
-Burn triggers the engine's player-on-fire reaction (roaring audio that buries the mix, red
-screen edges) and Strike a pain grunt on every tick — neither reads right for merely holding a
-lit bottle. The fire in your hand is the warning.
+The `MolotovFire` Blueprint subsystem handles impact detonation, the fallback fuse, ground
+fire, and the held rag's flame, embers, and spreading char. It replaces the earlier UE4SS Lua
+script, which has been removed, so the mod runs without a script loader. It doesn't conflict
+with UE4SS either; other UE4SS mods can run alongside it.
 
-The craft itself is a **quest-node chain** ([MolotovCraftNodes.cfg](mods/molotov-cocktail/pak/Stalker2/Content/GameLite/GameData/QuestNodePrototypes/MolotovCraftNodes.cfg)):
-`ItemRemove` is the only inventory-removal verb the game exposes — no native API exists — so
-the menu click fires the chain head with `XStartQuestNodeBySID`, and the quest does the
-vodka/bandage/molotov transaction atomically. The menu row itself is a UE4SS injection: the
-native `W_RightClickMenu` is built per-open, a `MenuItemWidgetClass` row is spawned and added
-to its `VerticalBox`, and — because the game binds row delegates natively only for its own
-rows — the click is detected as `row:IsHovered()` + an LMB keybind rather than a button event.
-The selected slot is matched through its icon material's `Icon` texture against the exact
-vanilla vodka/bandage assets, not its translated label. Selection and current-menu ownership
-are checked before adding the row and again on click; stale rows are removed. Unreadable
-icons suppress crafting with a diagnostic. Mods replacing those icon assets require updating
-the allowlist; items reusing the same textures cannot be distinguished by this UI-only check.
+### Crafting from the inventory menu
 
-The Lua follows the workspace [shared](../../Standards/conventions/coding/shared.md) and
-[Lua](../../Standards/conventions/coding/lua.md) conventions, split by responsibility inside
-[MolotovFire's Scripts folder](mods/molotov-cocktail/ue4ss/MolotovFire/Scripts/):
+Right-clicking **Vodka** or a **Bandage** in the backpack adds a **Craft Molotov** row to the
+vanilla context menu. The row is styled like the native rows, and it's disabled, with a tooltip,
+when the other ingredient is missing. Other items don't get the row.
 
-| Module | Responsibility |
-| --- | --- |
-| `main.lua` | Startup, timer registration order, equip watcher and hands-changed cleanup |
-| `unreal.lua` | Logging and defensive UObject helpers |
-| `hands.lua` | Shared in-hands state (`fp`, montage latch, equip generation) and molotov-mesh lookup |
-| `rag_fire.lua` | Rag physics kick, rag/tip fire on the held bottle, douse |
-| `pin_pull.lua` | Skips the RGD5 `TearOff` montage section on throw |
-| `hold_burn.lua` | Silent HP singe while the lit bottle is held |
-| `grenade_tracker.lua` | Thrown-grenade watcher, flight-look rag droop, impact/fuse detonation |
-| `ground_fire.lua` | Ground fire pool spawn, expiry and NPC burns |
-| `crafting.lua` | Quest-node craft chain, inventory counts and backpack repaint |
-| `craft_menu.lua` | **Make Molotov** context-menu row, hover mirror and LMB click |
+- The subsystem doesn't replace the inventory or its menu widget. It finds the visible native
+  menu rows and adds its own row to their parent.
+- The menu keeps its clicked item private, so the row follows the last inventory slot under the
+  cursor. The item is identified by the icon texture its slot renders.
+- Pressing the row checks for one vodka and one bandage, then starts the existing
+  [quest-node chain](mods/molotov-cocktail/pak/Stalker2/Content/GameLite/GameData/QuestNodePrototypes/MolotovCraftNodes.cfg).
+  The chain consumes one of each and grants one molotov in separate steps.
+- The subsystem accepts one request at a time and checks for the grant. Once the molotov
+  arrives, it asks the backpack to repaint if it's still open, so the counts update without
+  reopening it.
 
-Format it with `stylua --config-path mods/molotov-cocktail/stylua.toml mods/molotov-cocktail/ue4ss/MolotovFire/Scripts`.
+### Blueprint techniques worth stealing
+
+Zone Kit Blueprints can't read properties or call functions that the game doesn't mark as
+Blueprint-visible. These techniques got the runtime off UE4SS anyway. The
+[modding notes](shared/docs/modding-notes.md#calling-hidden-native-functions-from-blueprints)
+have the details.
+
+- **Hidden native functions through a timer.** **Set Timer by Function Name** calls any
+  parameterless native function by name, whether or not it's Blueprint-callable. The backpack
+  repaint calls `InventoryNew:UpdateInputDependent` this way. Functions with parameters stay
+  out of reach.
+- **Hidden sub-objects by object path.** A hidden property can't be read, but the object it
+  points to can be resolved from its path: **Get Path Name** → **Make Soft Object Path** →
+  `Conv_SoftObjPathToSoftObjRef` → **Resolve Soft Reference** → cast. Soft references resolve
+  any live object, not only assets. The menu filter reaches a slot's rendered image at
+  `<ItemImage path>.WidgetTree_<number>.ImageObj` and reads the `Icon` texture from its brush
+  material.
+- **Widget tree numbers.** A tree's number isn't readable, but trees take descending numbers
+  as a widget initializes its children. The filter takes the parent tree's number from
+  **Get Outer Object** and scans a range of offsets below it; inventory slots resolve at
+  offset 4. A wrong number resolves to nothing, so the scan can't match the wrong object.
+- **Pasted graphs drop internal-only calls.** Pasting silently removes call nodes for
+  internal-use-only functions such as `Conv_SoftObjectReferenceToObject`, which leaves their
+  consumers unconnected. Use the editor's own node, **Resolve Soft Reference**, instead.
+- **Impure library calls need an execution link.** Without one the compiler prunes them, and
+  their outputs read as defaults.
+- **Probe markers.** `PrintString` is stripped from the shipping game, so diagnostics are empty
+  folders under the game's `Saved\MolotovFire\Probes`. Release builds ship with them off; set
+  `IsProbeLogging` in [blueprint_spec.py](mods/molotov-cocktail/zonekit/editor/blueprint_spec.py)
+  and rerun `-Setup` to turn them on.
 
 ## Pipeline
 
 ```
 # game-data pak (molotov scripts live in mods/molotov-cocktail/scripts/)
-shared/scripts/extract-gamedata.ps1  # unpack pakchunk0 cfg.bin -> extracted/, decode via shared/tools/bin2cfg.py
+shared/scripts/extract-gamedata.ps1  # unpack pakchunk0 + DLC chunks' cfg.bin -> extracted/, decode via shared/tools/bin2cfg.py
 pack-mod.ps1                         # pak/ -> build/MolotovCocktail_P.pak (repak V11, mount ../../../; rejects any .locres)
 deploy-mod.ps1                       # copy into <game>/Stalker2/Content/Paks/~mods  (-Remove uninstalls)
-shared/scripts/deploy-ue4ss.ps1      # sync mods/*/ue4ss/* -> <game>/Stalker2/Binaries/Win64/ue4ss/Mods
-#   also re-derives the GUObjectArray AOB from the installed exe (shared/tools/find_guobjectarray.py):
-#   a game patch shifts register allocation, the shipped pattern misses, and UE4SS then aborts
-#   outright -- every Lua mod goes dark at once. -SkipSignatures opts out.
+
+# runtime mod (Zone Kit; editor and game closed)
+zonekit/scripts/pipeline.ps1 -Setup # generate graph, create support assets, copy graph to clipboard
+#   -Setup -Reset recreates BP_MolotovFire first, dropping variables the graph no longer uses
+#   paste into BP_MolotovFire's Event Graph, refresh all nodes, compile, save, and close Zone Kit
+zonekit/scripts/pipeline.ps1        # verify, cook, deploy the Blueprint runtime
 
 # bottle asset (Zone Kit required; editor and game closed)
 asset-pipeline/pipeline.ps1          # Blender -> checks -> previews -> headless editor -> cook -> deploy
@@ -348,7 +443,9 @@ asset-pipeline/build_icon.py         # Blender render of the inventory icon (the
 ```
 
 Prereqs: repak (`C:\Tools\repak`), Python 3.11, Blender 5.x, STALKER 2 Zone Kit
-(Epic Games Store), UE4SS. Paths are centralized in [shared/scripts/paths.ps1](shared/scripts/paths.ps1).
+(Epic Games Store). These are build tools only; players need nothing but the paks. Shared
+game-data paths are in
+[shared/scripts/paths.ps1](shared/scripts/paths.ps1).
 `build_molotov.py` needs the vanilla `SK_RGD5.FBX` exported with FModel into
 `asset-pipeline/ref/Game/_STALKER2/SkeletalMeshes/weapons/grenades/RGD5/` (gitignored).
 Grep every cook log for `Failed to translate` before deploying — a material that fails shader
@@ -376,21 +473,27 @@ translation cooks "successfully" and ships as the checkerboard.
 
 ## In-game test checklist
 
-1. Launch (cfg pak in `~mods` and `MolotovBottle` plugin paks load automatically; UE4SS mods via `enabled.txt`).
-2. Buy from the Zalissya bartender (restocks on timer; sleep/wait if absent) — or open the
-   backpack, right-click vodka or a bandage and pick **Make Molotov**: one vodka and one
-   bandage spent, molotov in its place.
+1. Launch with the game-data pak and both Zone Kit mods, `MolotovBottle` and `MolotovFire`.
+   For a release check, disable UE4SS and any other injectors first.
+2. Buy from the Zalissya bartender (restocks on timer; sleep/wait if absent), or right-click
+   Vodka or a Bandage in the backpack and choose **Craft Molotov**. Confirm the row is missing
+   on other items, matches the native rows, and is disabled without the other ingredient. Each
+   completed craft consumes one vodka and one bandage and adds one molotov. Reopen the menu to
+   check the row appears once. Test mouse and controller.
 3. Equip grenades and **cycle the grenade slot** — the molotov is its own grenade type.
-4. In hand: bottle with cloth plug, physics rag tail swinging with movement, Niagara fire +
-   smoke riding the rag, all seated on the hand and following every animation — and your HP
-   slowly ticking down (hold singe) until you throw or holster.
+4. In hand: the rag sways with movement; flames and embers follow it, and char spreads across
+   the cloth as the bottle stays lit.
 5. Throw: fire douses as the bottle leaves the hand; impact fireball + ground fire patches;
    victims tick burn damage.
 6. Drop it: static bottle twin in the world.
+7. After a release run, confirm the game's `Saved` folder has no `MolotovFire` folder. One
+   there means probe logging is still on.
 
 ## Known limitations / next ideas
 
 - In-flight bottle shows no flame (candidate: attach the Niagara fire to the thrown grenade actor).
+- The craft row follows the inventory slot under the mouse cursor. Controller selection hasn't
+  been verified, and a right-click within 0.1 s of reaching an item can read the previous one.
 - The `MolotovBottle` plugin paks must be cooked locally with Zone Kit; they're not committed.
 - Text covers all 18 game languages (`localization/localization.<culture>.csv`, `key,text`).
   A new key needs a row in every file; the editor step rejects partial coverage.
@@ -470,8 +573,7 @@ inside [ZoneXM's Scripts folder](mods/zonexm/ue4ss/ZoneXM/Scripts/):
 State belongs to one module per UE4SS mod Lua state; there are no factories or
 cross-mod runtime dependencies. Field/channel order in persisted protocols and
 native API parameters is intentional, not alphabetically sorted.
-Format this mod with `stylua --config-path mods/zonexm/stylua.toml mods/zonexm/ue4ss/ZoneXM/Scripts`
-(MolotovFire: `stylua --config-path mods/molotov-cocktail/stylua.toml mods/molotov-cocktail/ue4ss/MolotovFire/Scripts`).
+Format this mod with `stylua --config-path mods/zonexm/stylua.toml mods/zonexm/ue4ss/ZoneXM/Scripts`.
 Legacy watchdog interop lives in `mods/zonexm/scripts/AudioSessions.cs`, beside
 the PowerShell script that compiles it. Keep those files together when using the
 legacy watchdog; the native companion does not depend on either.

@@ -68,6 +68,148 @@ Shown : struct.begin
 struct.end
 """
 
+GEAR = """
+BlueprintTemplate : struct.begin
+   Type = EItemType::Other
+   InvisibleInPlayerInventory = true
+struct.end
+Blueprint_Seva_1 : struct.begin {refkey=BlueprintTemplate}
+   FittingWeaponsSIDs : struct.begin
+      [0] = Seva_Armor
+   struct.end
+struct.end
+Blueprint_Zubr_2 : struct.begin {refkey=BlueprintTemplate}
+   FittingWeaponsSIDs : struct.begin
+      [0] = GunZubr_PP
+   struct.end
+struct.end
+Blueprint_Zubr_1 : struct.begin {refkey=BlueprintTemplate}
+   FittingWeaponsSIDs : struct.begin
+      [0] = GunZubr_PP
+   struct.end
+struct.end
+Blueprint_Cut_1 : struct.begin {refkey=BlueprintTemplate}
+   FittingWeaponsSIDs : struct.begin
+      [0] = Cut_Armor
+   struct.end
+struct.end
+GunZubr_PP : struct.begin
+   Type = EItemType::Weapon
+   ItemSlotType = EInventoryEquipmentSlot::PrimaryWeapon
+   Icon = Texture2D'/Game/Inventory/T_inv_zubr.T_inv_zubr'
+   StatisticIconImagePath = Texture2D'/Game/Stats/T_stat_zubr.T_stat_zubr'
+struct.end
+Seva_Armor : struct.begin
+   Type = EItemType::Armor
+   ItemSlotType = EInventoryEquipmentSlot::Body
+struct.end
+Cut_Armor : struct.begin
+   Type = EItemType::Armor
+   ItemSlotType = EInventoryEquipmentSlot::Body
+struct.end
+"""
+
+UPGRADES = """
+Rifling : struct.begin
+   Text = sid_upgrades_Rifling_name
+   Hint = sid_upgrades_Rifling_description
+   RequiredItemPrototypeSIDs : struct.begin
+      [0] = Blueprint_Zubr_1
+   struct.end
+struct.end
+Weight : struct.begin
+   Text = sid_upgrades_Weight_name
+   RequiredItemPrototypeSIDs : struct.begin
+      [0] = Blueprint_Zubr_1
+   struct.end
+struct.end
+"""
+
+STATISTICS = """
+Blueprints : struct.begin
+   Items : struct.begin
+      [*] = Blueprint_Zubr_2
+      [*] = Blueprint_Seva_1
+      [*] = Blueprint_Cut_1
+      [*] = Blueprint_Zubr_1
+   struct.end
+struct.end
+"""
+
+INVENTORY = """
+GunZubr_PP : struct.begin
+   Type = EItemType::Weapon
+   GeneralWeaponSetup = ZubrSetup
+   ItemGridWidth = 4
+   ItemGridHeight = 2
+   MaxStackCount = 999
+   Cost = 9500.0
+   Weight = 2.75
+struct.end
+Ammo_9x19 : struct.begin
+   Type = EItemType::Ammo
+   Caliber = EAmmoCaliber::A9x19
+   ItemGridWidth = 2
+   MaxStackCount = 300
+struct.end
+Bandage : struct.begin
+   Type = EItemType::Consumable
+   MaxStackCount = 20
+struct.end
+GrenadeF1 : struct.begin
+   Type = EItemType::Grenade
+   MaxStackCount = 300000
+struct.end
+AmmoVOG25 : struct.begin
+   Type = EItemType::Ammo
+   Caliber = EAmmoCaliber::AVOG
+   MaxStackCount = 30
+struct.end
+ArtifactJelly : struct.begin
+   Type = EItemType::Artifact
+   MaxStackCount = 1
+struct.end
+QuestNote : struct.begin
+   Type = EItemType::Consumable
+   InvisibleInPlayerInventory = true
+struct.end
+"""
+
+WEAPON_SETUPS = """
+BaseSetup : struct.begin
+   AmmoCaliber = EAmmoCaliber::None
+struct.end
+ZubrSetup : struct.begin {refkey=BaseSetup}
+   AmmoCaliber = EAmmoCaliber::A9x19
+   CompatibleAttachments : struct.begin {refkey=BaseSetup.CompatibleAttachments}
+      [0] : struct.begin
+         AttachPrototypeSID = Silencer
+         WeaponSpecificIcon = Texture2D'/Game/Inv/T_zubr_silencer.T_zubr_silencer'
+      struct.end
+      [1] : struct.begin
+         AttachPrototypeSID = Magazine
+         WeaponSpecificIcon = Texture2D'/Game/Inv/T_zubr_mag.T_zubr_mag'
+      struct.end
+      [2] : struct.begin
+         AttachPrototypeSID = Scope
+         WeaponSpecificIcon = Texture2D'/Game/Inv/T_zubr_scope.T_zubr_scope'
+      struct.end
+   struct.end
+   PreinstalledAttachmentsItemPrototypeSIDs : struct.begin
+      [0] : struct.begin
+         AttachSID = Scope
+         bHiddenInInventory = true
+      struct.end
+      [1] : struct.begin
+         AttachSID = Magazine
+      struct.end
+   struct.end
+struct.end
+ZubrVariantSetup : struct.begin {refkey=ZubrSetup}
+   Weight = 3.0
+struct.end
+"""
+
 RELATIONS = """
 Default : struct.begin
    RelationLevelRanges : struct.begin
@@ -119,6 +261,20 @@ TEXTS = {
     "sid_misc_Faction_Friend_Name": "Friendly",
     "sid_lscreen_Loading_screen_24_desc": "Duty <b>guards</b> the Zone.",
     "sid_locations_region_cement_factory_desc": "Duty guards the Zone.",
+    "sid_items_GunZubr_PP_name": "Zubr-19",
+    "sid_items_GunZubr_PP_description": "A compact SMG.",
+    "sid_items_Seva_Armor_name": "SEVA Suit",
+    "sid_misc_pda_reward_armor": "Armor",
+    "sid_misc_pda_reward_weapon": "Weapons",
+    "sid_upgrades_Rifling_name": "Extra Barrel Rifling",
+    "sid_upgrades_Rifling_description": "Improves accuracy.",
+    "sid_upgrades_Weight_name": "Counterweight",
+    "sid_items_Ammo_9x19_name": "9x19 rounds",
+    "sid_items_Bandage_name": "Bandage",
+    "sid_items_ArtifactJelly_name": "Jelly",
+    "sid_items_GrenadeF1_name": "F1 Grenade",
+    "sid_items_AmmoVOG25_name": "VOG-25",
+    "sid_items_QuestNote_name": "Note",
 }
 
 
@@ -200,6 +356,116 @@ class BuildCodexTests(unittest.TestCase):
         self.assertEqual(duty["description"], "{sid_lscreen_Loading_screen_24_desc}")
         self.assertEqual(build_codex.english(duty["description"], TEXTS), "Duty guards the Zone.")
         self.assertEqual(bandits["description"], "")
+
+    def test_blueprints_are_the_counted_set_titled_by_gear_and_ordered_by_class(self):
+        counted = build_codex.statistics_blueprints(build_codex.parse_config(STATISTICS))
+        entries = build_codex.blueprint_entries(prototypes(GEAR), prototypes(UPGRADES), TEXTS, counted)
+
+        # The cut armor has no localized name, so its blueprint is skipped.
+        self.assertEqual([item["id"] for item in entries], ["Blueprint_Zubr_1", "Blueprint_Zubr_2", "Blueprint_Seva_1"])
+        zubr = entries[0]
+        self.assertEqual(zubr["sids"], ["Blueprint_Zubr_1"])
+        self.assertEqual(zubr["name"], "{sid_items_GunZubr_PP_name}")
+        self.assertEqual(
+            zubr["facts"],
+            [
+                ["Type", "{sid_misc_pda_reward_weapon}"],
+                ["Unlocks", "{sid_upgrades_Rifling_name}, {sid_upgrades_Weight_name}"],
+            ],
+        )
+        self.assertEqual(
+            zubr["bullets"],
+            ["{sid_upgrades_Rifling_name}: {sid_upgrades_Rifling_description}", "{sid_upgrades_Weight_name}"],
+        )
+        self.assertEqual((zubr["icon"], zubr["detailIcon"]), ("/Game/Inventory/T_inv_zubr.T_inv_zubr",) * 2)
+        self.assertEqual(zubr["image"], "/Game/Stats/T_stat_zubr.T_stat_zubr")
+        self.assertEqual(entries[2]["facts"], [["Type", "{sid_misc_pda_reward_armor}"]])
+
+    def test_inventory_puts_guns_with_their_ammo_and_sizes_each_item_on_the_grid(self):
+        entries = build_codex.inventory_entries(prototypes(INVENTORY), {}, TEXTS, prototypes(WEAPON_SETUPS))
+        by_id = {item["id"]: item for item in entries}
+
+        # Hidden items never show in the inventory, so the quest note is left out.
+        self.assertEqual([item["id"] for item in entries], ["Ammo_9x19", "GrenadeF1", "AmmoVOG25", "GunZubr_PP", "ArtifactJelly", "Bandage"])
+        self.assertEqual({by_id["Ammo_9x19"]["group"], by_id["GunZubr_PP"]["group"]}, {"Weapons & Ammo"})
+        self.assertEqual(by_id["Bandage"]["group"], "Consumables")
+        # Guns hold one per footprint whatever MaxStackCount says; the caliber pairs gun and ammo.
+        # Cost and weight are raw per-item numbers for the item popup; missing ones are 0.
+        self.assertEqual(
+            by_id["GunZubr_PP"]["grid"],
+            {
+                "caliber": "A9x19",
+                "cost": 9500.0,
+                "height": 2,
+                "iconLayers": ["/Game/Inv/T_zubr_mag.T_zubr_mag", "/Game/Inv/T_zubr_scope.T_zubr_scope"],
+                "pane": 1,
+                "stack": 1,
+                "weight": 2.75,
+                "width": 4,
+            },
+        )
+        self.assertEqual(
+            by_id["Ammo_9x19"]["grid"],
+            {"caliber": "A9x19", "cost": 0.0, "height": 1, "iconLayers": [], "pane": 1, "stack": 300, "weight": 0.0, "width": 2},
+        )
+        self.assertEqual(
+            by_id["Bandage"]["grid"],
+            {"caliber": "", "cost": 0.0, "height": 1, "iconLayers": [], "pane": 1, "stack": 20, "weight": 0.0, "width": 1},
+        )
+        # Grenades and underbarrel launcher rounds get the grid beside the guns, apart from the
+        # gun-fed ammo; artifacts stack every copy in one footprint.
+        self.assertEqual((by_id["GrenadeF1"]["grid"]["pane"], by_id["GrenadeF1"]["grid"]["stack"]), (2, 300000))
+        self.assertEqual((by_id["AmmoVOG25"]["grid"]["pane"], by_id["AmmoVOG25"]["grid"]["caliber"]), (2, "AVOG"))
+        self.assertEqual((by_id["ArtifactJelly"]["grid"]["pane"], by_id["ArtifactJelly"]["grid"]["stack"]), (1, 9999))
+        # Helmets share Armor's one grid with suits.
+        self.assertEqual(build_codex.grid_pane("EItemType::Armor", {"ItemSlotType": "EInventoryEquipmentSlot::Head"}), 1)
+
+        tab = build_codex.tab("inventory", "Inventory", entries, "Effects", group_owned=True)
+        rendered = build_codex.render([tab], TEXTS)
+
+        self.assertIn(
+            'grid = { caliber = "A9x19", cost = 9500, height = 2, iconLayers = { '
+            '"/Game/Inv/T_zubr_mag.T_zubr_mag", "/Game/Inv/T_zubr_scope.T_zubr_scope" }, '
+            "pane = 1, stack = 1, weight = 2.75, width = 4 }",
+            rendered,
+        )
+        self.assertIn('group = "Weapons & Ammo"', rendered)
+        self.assertIn("groupOwned = true", rendered)
+        self.assertIn("tracksInventory = true", rendered)
+
+    def test_guns_draw_preinstalled_attachments_in_setup_order_inheriting_lists(self):
+        setups = prototypes(WEAPON_SETUPS)
+        variant = {"GeneralWeaponSetup": "ZubrVariantSetup", "Type": "EItemType::Weapon"}
+
+        # Only preinstalled attachments draw, in CompatibleAttachments order; a setup without
+        # its own lists takes its refkey parent's.
+        self.assertEqual(
+            build_codex.icon_layers(variant, setups),
+            ["/Game/Inv/T_zubr_mag.T_zubr_mag", "/Game/Inv/T_zubr_scope.T_zubr_scope"],
+        )
+        self.assertEqual(build_codex.icon_layers({"GeneralWeaponSetup": "BaseSetup", "Type": "EItemType::Weapon"}, setups), [])
+
+    def test_game_prototypes_add_every_dlc_file_and_resolve_against_the_base(self):
+        with tempfile.TemporaryDirectory() as directory:
+            decoded = Path(directory)
+            deluxe = decoded / "DLCGameData" / "Deluxe"
+            deluxe.mkdir(parents=True)
+            (decoded / "ItemPrototypes.cfg").write_text(
+                "Base_Armor : struct.begin\n   Type = EItemType::Armor\n   Cost = 10.0\nstruct.end\n",
+                encoding="utf-8",
+            )
+            (deluxe / "ItemPrototypes.cfg").write_text(
+                "Dlc_Armor : struct.begin {refkey=Base_Armor}\n   Cost = 20.0\nstruct.end\n"
+                "Base_Armor : struct.begin\n   Type = EItemType::Other\nstruct.end\n",
+                encoding="utf-8",
+            )
+
+            items = build_codex.game_prototypes(decoded, "ItemPrototypes.cfg")
+
+        # The DLC adds its SID, inheriting from the base; the base keeps any SID both define.
+        self.assertEqual(build_codex.resolve(items, "Dlc_Armor")["fields"]["Type"], "EItemType::Armor")
+        self.assertEqual(build_codex.resolve(items, "Dlc_Armor")["fields"]["Cost"], "20.0")
+        self.assertEqual(items["Base_Armor"]["fields"]["Type"], "EItemType::Armor")
 
     def test_unbalanced_config_is_rejected(self):
         with self.assertRaises(ValueError):

@@ -8,6 +8,7 @@ ASSIGN = {
     "MI_cns_cossacks_vodka_01_glass": f"{GAME_MATS}/MI_cns_cossacks_vodka_01_glass",
     "MI_cns_cossacks_vodka_01_02": f"{GAME_MATS}/MI_cns_cossacks_vodka_01_02",
     "MI_molotov_rag": f"{PLUGIN}/M_MolotovRag",
+    "MI_molotov_rag_fringe": f"{PLUGIN}/M_MolotovRagFringe",
 }
 
 sk = unreal.EditorAssetLibrary.load_asset(f"{PLUGIN}/SK_MolotovBottle")
@@ -21,8 +22,7 @@ for i, sm in enumerate(mats):
     if want and (cur is None or cur.get_path_name().split(".")[0] != want):
         m = unreal.EditorAssetLibrary.load_asset(want)
         if not m:
-            unreal.log_warning(f"slot {i} '{slot}': {want} NOT FOUND")
-            continue
+            raise AssertionError(f"slot {i} '{slot}': {want} NOT FOUND")
         mats[i] = unreal.SkeletalMaterial(
             material_interface=m,
             material_slot_name=sm.get_editor_property("material_slot_name"),

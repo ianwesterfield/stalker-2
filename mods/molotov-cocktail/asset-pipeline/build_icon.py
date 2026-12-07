@@ -5,6 +5,7 @@
 import math
 import os
 
+import bmesh
 import bpy
 from mathutils import Vector
 
@@ -19,6 +20,19 @@ GLASS_MAT = "MI_cns_cossacks_vodka_01_glass"
 
 ob = bpy.data.objects["SK_MolotovBottle"]
 mw = ob.matrix_world
+
+# The flame fringe is invisible cloth-coloured geometry outside the game's masked material.
+fringe_group = ob.vertex_groups.get("rag_fringe")
+
+if fringe_group:
+    fringe_mesh = bmesh.new()
+    fringe_mesh.from_mesh(ob.data)
+    deform = fringe_mesh.verts.layers.deform.active
+    bmesh.ops.delete(
+        fringe_mesh, geom=[v for v in fringe_mesh.verts if fringe_group.index in v[deform]], context="VERTS"
+    )
+    fringe_mesh.to_mesh(ob.data)
+    fringe_mesh.free()
 
 
 def robust_span(values):
