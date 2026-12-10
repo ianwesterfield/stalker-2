@@ -118,7 +118,7 @@ def ensure_sampler_material() -> unreal.Material:
 
 
 def import_rag_sampler(report) -> None:
-    source = Path(__file__).resolve().parents[2] / "asset-pipeline" / "out" / "SK_MolotovRagSpawn.fbx"
+    source = Path(__file__).resolve().parents[2] / "bottle-assets" / "out" / "SK_MolotovRagSpawn.fbx"
 
     if not source.is_file():
         raise FileNotFoundError(f"{source} missing; run the Bottle pipeline with Blender enabled")

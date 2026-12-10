@@ -1,11 +1,13 @@
-# Copy the packed mod into the game's ~mods folder. -Remove to uninstall.
+# Copy the packed mod into the game's ~mods\MolotovCocktail folder, which also holds the
+# MolotovBottle and MolotovFire plugin paks. -Remove to uninstall the game-data pak.
 param([switch]$Remove)
 
 . "$PSScriptRoot\..\..\..\shared\scripts\paths.ps1"
 $ModDir = Join-Path (Split-Path $PSScriptRoot -Parent) "pak"
 $ModPak = Join-Path $BuildDir "MolotovCocktail_P.pak"
+$DeployDir = Join-Path $ModsDir "MolotovCocktail"
 
-$target = Join-Path $ModsDir (Split-Path $ModPak -Leaf)
+$target = Join-Path $DeployDir (Split-Path $ModPak -Leaf)
 # generator overrides go in loose — engine reads GameLite overlay above all paks
 $looseSrc = Join-Path $ModDir "Stalker2\Content\GameLite\GameData\ItemGeneratorPrototypes"
 $looseDst = Join-Path $GameDir "Stalker2\Content\GameLite\GameData\ItemGeneratorPrototypes"
@@ -20,7 +22,7 @@ if ($Remove) {
 }
 
 if (-not (Test-Path $ModPak)) { throw "Run pack-mod.ps1 first" }
-New-Item -ItemType Directory -Force -Path $ModsDir | Out-Null
+New-Item -ItemType Directory -Force -Path $DeployDir | Out-Null
 Copy-Item $ModPak $target -Force
 Write-Host "Deployed -> $target"
 

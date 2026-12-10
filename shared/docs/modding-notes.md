@@ -169,7 +169,7 @@ GSC/UE's importer scales **geometry** by the FBX unit header but reads **bone nu
 | cm numerics, meter header    | 26 m bottle                             |
 | **cm numerics, cm header**   | **bit-identical to vanilla grenades** ✔ |
 
-Winning recipe in [build_molotov.py](../asset-pipeline/build_molotov.py): bake
+Winning recipe in [build_molotov.py](../../mods/molotov-cocktail/bottle-assets/build_molotov.py): bake
 `Matrix.Scale(100)` into armature **and** mesh data (edit mode), clear delta transforms
 (Blender's FBX importer hides the UE cm→m conversion in `DELTA_scale`, which
 `transform_apply` ignores), set `unit_settings.scale_length = 0.01`, export

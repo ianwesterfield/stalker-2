@@ -319,13 +319,16 @@ passed with UE4SS and ReShade disabled (December 2026).
 
 All under [mods/molotov-cocktail/](mods/molotov-cocktail/):
 
-| Layer             | Lives in                                                       | Ships as                                                    | Does                                                                |
-| ----------------- | -------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------- |
-| Game-data overlay | [pak/](mods/molotov-cocktail/pak/)                             | `MolotovCocktail_P.pak` → `Content/Paks/~mods`              | Item/explosion/trade/mesh prototypes, localization                  |
-| Custom asset      | [asset-pipeline/](mods/molotov-cocktail/asset-pipeline/)       | `MolotovBottle` Zone Kit plugin paks → `Mods/MolotovBottle` | Skeletal bottle + rag + flame (in-hand), static twin (world/thrown) |
-| Runtime behavior  | [zonekit/](mods/molotov-cocktail/zonekit/)                    | `MolotovFire` Zone Kit plugin paks → `Content/Paks/~mods/MolotovFire` | Impact detonation, ground fire, held-rag effects, inventory crafting |
+| Pak set                   | Built from                                               | Files in the game folder             | Does                                                                |
+| ------------------------- | -------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------- |
+| Game data                 | [pak/](mods/molotov-cocktail/pak/)                       | `MolotovCocktail_P.pak`              | Item/explosion/trade/mesh prototypes, crafting quest nodes          |
+| Assets, `MolotovBottle`   | [bottle-assets/](mods/molotov-cocktail/bottle-assets/)   | `MolotovBottleStalker2-Windows-*`    | Skeletal bottle + rag + flame (in-hand), static twin (world/thrown), icon, animations, text |
+| Behaviour, `MolotovFire`  | [fire-runtime/](mods/molotov-cocktail/fire-runtime/)     | `MolotovFireStalker2-Windows-*`      | Impact detonation, ground fire, held-rag effects, inventory crafting |
 
-All three are built from this folder, and nothing else is needed at runtime.
+All three deploy into one game folder, `Stalker2/Content/Paks/~mods/MolotovCocktail`, and nothing
+else is needed at runtime. `MolotovBottle` and `MolotovFire` are Zone Kit plugins; their names are
+part of the asset paths, so the pak files keep them. `deploy-mod.ps1` also copies the two
+trade-stock cfgs loose into `Stalker2/Content/GameLite/GameData/ItemGeneratorPrototypes`.
 
 ## Game-data overlay (cfg pak)
 
@@ -340,7 +343,7 @@ All three are built from this folder, and nothing else is needed at runtime.
 
 ## Custom bottle asset (the fun part)
 
-One command — [pipeline.ps1](mods/molotov-cocktail/asset-pipeline/pipeline.ps1) — builds the whole asset
+One command — [pipeline.ps1](mods/molotov-cocktail/bottle-assets/pipeline.ps1) — builds the whole asset
 headlessly: Blender mesh build → FBX sanity checks → preview renders → Zone Kit headless editor
 import (materials, slots, physics) → cook → deploy. The asset is a cossack-vodka bottle on the
 RGD-5 grenade skeleton with a cloth plug and a physics-simulated rag tail on its own bone
@@ -366,9 +369,15 @@ Techniques worth stealing:
 ## Runtime behavior (Zone Kit)
 
 The `MolotovFire` Blueprint subsystem handles impact detonation, the fallback fuse, ground
-fire, and the held rag's flame, embers, and spreading char. It replaces the earlier UE4SS Lua
+fire, and the held rag's flame, embers, spreading char and torch light. It replaces the earlier UE4SS Lua
 script, which has been removed, so the mod runs without a script loader. It doesn't conflict
 with UE4SS either; other UE4SS mods can run alongside it.
+
+The lit rag is also a torch: a movable, shadowless point light rides the rag bone and flickers on
+two Perlin octaves, so it lights a dark room. It's warm orange, 60 lm with a 550 cm radius, against
+the bonfire's 75 lm and 320 cm. Tune it with the `RAG_LIGHT_*` constants in
+[blueprint_spec.py](mods/molotov-cocktail/fire-runtime/editor/blueprint_spec.py). The light is
+destroyed with the rest of the rag effects on throw or holster.
 
 ### Crafting from the inventory menu
 
@@ -415,7 +424,7 @@ have the details.
   their outputs read as defaults.
 - **Probe markers.** `PrintString` is stripped from the shipping game, so diagnostics are empty
   folders under the game's `Saved\MolotovFire\Probes`. Release builds ship with them off; set
-  `IsProbeLogging` in [blueprint_spec.py](mods/molotov-cocktail/zonekit/editor/blueprint_spec.py)
+  `IsProbeLogging` in [blueprint_spec.py](mods/molotov-cocktail/fire-runtime/editor/blueprint_spec.py)
   and rerun `-Setup` to turn them on.
 
 ## Pipeline
@@ -424,22 +433,22 @@ have the details.
 # game-data pak (molotov scripts live in mods/molotov-cocktail/scripts/)
 shared/scripts/extract-gamedata.ps1  # unpack pakchunk0 + DLC chunks' cfg.bin -> extracted/, decode via shared/tools/bin2cfg.py
 pack-mod.ps1                         # pak/ -> build/MolotovCocktail_P.pak (repak V11, mount ../../../; rejects any .locres)
-deploy-mod.ps1                       # copy into <game>/Stalker2/Content/Paks/~mods  (-Remove uninstalls)
+deploy-mod.ps1                       # copy into <game>/Stalker2/Content/Paks/~mods/MolotovCocktail  (-Remove uninstalls)
 
 # runtime mod (Zone Kit; editor and game closed)
-zonekit/scripts/pipeline.ps1 -Setup # generate graph, create support assets, copy graph to clipboard
+fire-runtime/scripts/pipeline.ps1 -Setup # generate graph, create support assets, copy graph to clipboard
 #   -Setup -Reset recreates BP_MolotovFire first, dropping variables the graph no longer uses
 #   paste into BP_MolotovFire's Event Graph, refresh all nodes, compile, save, and close Zone Kit
-zonekit/scripts/pipeline.ps1        # verify, cook, deploy the Blueprint runtime
+fire-runtime/scripts/pipeline.ps1        # verify, cook, deploy the Blueprint runtime
 
 # bottle asset (Zone Kit required; editor and game closed)
-asset-pipeline/pipeline.ps1          # Blender -> checks -> previews -> headless editor -> cook -> deploy
+bottle-assets/pipeline.ps1           # Blender -> checks -> previews -> headless editor -> cook -> deploy
 #   the headless editor step also turns localization/*.csv into the plugin's Text Tool asset
 #   and its localization database (the headless cook doesn't generate the database itself);
 #   the cook emits NewContent + OverrideContent containers (the database ships in OverrideContent)
 #   -SkipBlender -SkipPreviews -SkipEditor -SkipCook -SkipDeploy for partial runs
 #   gates on log sentinels (HEADLESS_ALL_DONE, SLOTS_FIXED, ...) because UE exit codes lie
-asset-pipeline/build_icon.py         # Blender render of the inventory icon (then compose_icons.py)
+bottle-assets/build_icon.py          # Blender render of the inventory icon (then compose_icons.py)
 ```
 
 Prereqs: repak (`C:\Tools\repak`), Python 3.11, Blender 5.x, STALKER 2 Zone Kit
@@ -447,7 +456,7 @@ Prereqs: repak (`C:\Tools\repak`), Python 3.11, Blender 5.x, STALKER 2 Zone Kit
 game-data paths are in
 [shared/scripts/paths.ps1](shared/scripts/paths.ps1).
 `build_molotov.py` needs the vanilla `SK_RGD5.FBX` exported with FModel into
-`asset-pipeline/ref/Game/_STALKER2/SkeletalMeshes/weapons/grenades/RGD5/` (gitignored).
+`bottle-assets/ref/Game/_STALKER2/SkeletalMeshes/weapons/grenades/RGD5/` (gitignored).
 Grep every cook log for `Failed to translate` before deploying — a material that fails shader
 translation cooks "successfully" and ships as the checkerboard.
 
@@ -473,7 +482,7 @@ translation cooks "successfully" and ships as the checkerboard.
 
 ## In-game test checklist
 
-1. Launch with the game-data pak and both Zone Kit mods, `MolotovBottle` and `MolotovFire`.
+1. Launch with all three pak sets in `~mods/MolotovCocktail`: the game-data pak, `MolotovBottle` and `MolotovFire`.
    For a release check, disable UE4SS and any other injectors first.
 2. Buy from the Zalissya bartender (restocks on timer; sleep/wait if absent), or right-click
    Vodka or a Bandage in the backpack and choose **Craft Molotov**. Confirm the row is missing
@@ -482,7 +491,8 @@ translation cooks "successfully" and ships as the checkerboard.
    check the row appears once. Test mouse and controller.
 3. Equip grenades and **cycle the grenade slot** — the molotov is its own grenade type.
 4. In hand: the rag sways with movement; flames and embers follow it, and char spreads across
-   the cloth as the bottle stays lit.
+   the cloth as the bottle stays lit. At night, the rag casts a flickering warm light on the
+   walls and the hands.
 5. Throw: fire douses as the bottle leaves the hand; impact fireball + ground fire patches;
    victims tick burn damage.
 6. Drop it: static bottle twin in the world.

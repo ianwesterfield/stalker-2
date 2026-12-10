@@ -38,7 +38,8 @@ $Staged = @('NewContent', 'OverrideContent') | ForEach-Object {
 }
 $CookedRoot = "$ZoneKit\Stalker2\SavedMods\Cooked\MolotovBottle\Windows"
 $Classified = "$here\out\classifier"
-$GamePaks = 'C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\Stalker2\Mods\MolotovBottle\Content\Paks\Windows'
+# the molotov's three pak sets share one game folder; the New Content pak carries the plugin descriptor
+$GamePaks = 'C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\Stalker2\Content\Paks\~mods\MolotovCocktail'
 
 function Stage([string]$name) { Write-Host "`n=== $name ===" -ForegroundColor Cyan }
 function Fail([string]$msg) { Write-Host "PIPELINE FAILED: $msg" -ForegroundColor Red; exit 1 }
@@ -119,7 +120,7 @@ if (-not $SkipEditor) {
   }
 }
 
-$sourceSync = Join-Path $here '..\zonekit\scripts\sync_source_assets.ps1'
+$sourceSync = Join-Path $here '..\fire-runtime\scripts\sync_source_assets.ps1'
 & $sourceSync -PluginName MolotovBottle
 
 if (-not $SkipCook) {

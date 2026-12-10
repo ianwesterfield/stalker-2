@@ -29,7 +29,7 @@ FIRE_PATCH_FLAMES = "MolotovFlames"
 FIRE_PATCH_FLAME_SYSTEM = "/Game/_Stalker_2/VFX/Environment/Fire/Niagara/NS_Fire_Kerosene_2.NS_Fire_Kerosene_2"
 
 # Saved into BP_MolotovFire by the pasted graph's comment box; verify_mod.py refuses older pastes.
-GRAPH_REVISION = "MolotovFire graph r41: release build without the craft filter probes"
+GRAPH_REVISION = "MolotovFire graph r42: the lit rag carries a flickering torch light"
 
 ACTOR_CLASS = "/Script/Engine.Actor"
 APPLY_EFFECT_CLASS = "/Script/Stalker2.ApplyEffectComponent"
@@ -94,9 +94,20 @@ RAG_SAMPLER_MATERIAL = f"/{PLUGIN_NAME}/M_MolotovRagSampler.M_MolotovRagSampler"
 RAG_MUTED_EMITTERS = ("smoke", "fire001")
 RAG_MATERIAL_SLOT = 2  # SK_MolotovBottle's MI_molotov_rag
 RAG_DROOP_PARAMETER = "DroopStrength"  # material droop stacks on bone motion into vertex spikes
-# The rag material creeps its singe inward from this game time (asset-pipeline material_singe.py); the
+# The rag material creeps its singe inward from this game time (bottle-assets material_singe.py); the
 # material's Time node and GetTimeSeconds both read the world's game clock.
 RAG_BURN_START_PARAMETER = "BurnStart"
+
+# The lit rag is a torch: a movable point light rides the bottle's rag bone and flickers on two Perlin
+# octaves. Units match BP_BonFire's MainLight (75 lm, 320 cm). No shadows: the hands would shadow the room.
+POINT_LIGHT_CLASS = "/Script/Engine.PointLight"
+POINT_LIGHT_COMPONENT_CLASS = "/Script/Engine.PointLightComponent"
+RAG_LIGHT_LUMENS = 60.0
+RAG_LIGHT_RADIUS = 550.0
+RAG_LIGHT_COLOR = (1.0, 0.62, 0.28)
+RAG_LIGHT_CASTS_SHADOWS = False
+RAG_LIGHT_FLICKER_DEPTH = 0.35  # fraction of RAG_LIGHT_LUMENS the flicker swings either way
+RAG_LIGHT_FLICKER_RATES = (7.0, 19.0)  # Perlin octaves (per second), weighted 0.7 / 0.3
 
 # The button is inserted into the live backpack; neither the vanilla widget nor its menu is replaced.
 BACKPACK_CLASS = "/Game/GameLite/FPS_Game/UIRemaster/Inventory/W_Inventory.W_Inventory_C"
@@ -168,6 +179,9 @@ VARIABLES = {
     "HeldBottle": ("object", SKELETAL_MESH_COMPONENT_CLASS),
     "LitBottle": ("object", SKELETAL_MESH_COMPONENT_CLASS),
     "RagFire": ("object", NIAGARA_COMPONENT_CLASS),
+    "RagLightClass": ("class", POINT_LIGHT_CLASS),
+    "PointLightComponentClass": ("class", POINT_LIGHT_COMPONENT_CLASS),
+    "RagLight": ("object", POINT_LIGHT_CLASS),
     "BackpackClass": ("class", BACKPACK_CLASS),
     "CraftMenuItemClass": ("class", CRAFT_MENU_ITEM_CLASS),
     "CraftWidgetClass": ("class", CRAFT_WIDGET_CLASS),

@@ -457,12 +457,15 @@ class RagFireTests(unittest.TestCase):
             node for node in self.graph.nodes
             if node.node_class.endswith("K2Node_VariableSet") and "LitBottle" in node.pins
         )
-        clear_sampler, = [link.node for link in adopt["execute"].links]
-        self.assertIn("RagSampler", clear_sampler.pins)
-        destroy, = calls(self.graph, "K2_DestroyActor")
-        self.assertEqual(destroy["self"].links[0].name, "RagSampler")
-        self.assertEqual(destroy["then"].links, [clear_sampler["execute"]])
-        self.assertIn(destroy, walk_exec_ancestors(adopt))
+        clear_light, = [link.node for link in adopt["execute"].links]
+        self.assertIn("RagLight", clear_light.pins)
+        destroys = calls(self.graph, "K2_DestroyActor")
+        self.assertEqual({node["self"].links[0].name for node in destroys}, {"RagSampler", "RagLight"})
+
+        for destroy in destroys:
+            clear, = [link.node for link in destroy["then"].links]
+            self.assertIn(destroy["self"].links[0].name, clear.pins)
+            self.assertIn(destroy, walk_exec_ancestors(adopt))
         douses = [
             node for node in calls(self.graph, "Deactivate")
             if node in walk_exec_ancestors(adopt)
@@ -598,6 +601,40 @@ class RagFireTests(unittest.TestCase):
         )["execute"].links[0].node
         sources = {node.properties[0] for node in walk_inputs(is_held["Condition"].links[0].node)}
         self.assertTrue(any('MemberName="IsVisible"' in source for source in sources))
+
+    def test_rag_light_is_a_movable_shadowless_light_on_the_held_bottles_rag_bone(self) -> None:
+        attach, = [
+            node for node in calls(self.graph, "K2_AttachToComponent") if "SocketName" in node.pins
+        ]
+        self.assertEqual(attach["SocketName"].default_value, RAG_FIRE_BONE)
+        self.assertEqual(attach["Parent"].links[0].name, "HeldBottle")
+        light = attach["self"].links[0].node
+        self.assertEqual(light["ComponentClass"].links[0].name, "PointLightComponentClass")
+        spawn = light["self"].links[0].node
+        self.assertEqual(spawn["Class"].links[0].name, "RagLightClass")
+        setup = walk_exec_ancestors(attach)
+        mobility, = [node for node in calls(self.graph, "SetMobility") if node in setup]
+        self.assertEqual(mobility["NewMobility"].default_value, "Movable")
+        units, = [node for node in calls(self.graph, "SetIntensityUnits") if node in setup]
+        self.assertEqual(units["NewIntensityUnits"].default_value, "Lumens")
+        shadows, = [node for node in calls(self.graph, "SetCastShadows") if node in setup]
+        self.assertEqual(shadows["bNewValue"].default_value, "false")
+        remember, = [
+            node for node in setup
+            if node.node_class.endswith("K2Node_VariableSet") and "RagLight" in node.pins and node["RagLight"].links
+        ]
+        self.assertIn(spawn, walk_exec_ancestors(remember))
+
+    def test_rag_light_flickers_every_tick_from_perlin_noise_of_game_time(self) -> None:
+        flicker, = [
+            node for node in calls(self.graph, "SetIntensity") if node["NewIntensity"].links
+        ]
+        gate = flicker["execute"].links[0].node
+        self.assertEqual(gate["Condition"].links[0].node["Object"].links[0].name, "RagLight")
+        self.assertEqual(gate["execute"].links[0].name, "then_5")
+        sources = [node.properties[0] for node in walk_inputs(flicker["NewIntensity"].links[0].node)]
+        self.assertEqual(sum('MemberName="PerlinNoise1D"' in source for source in sources), 2)
+        self.assertTrue(any('MemberName="GetTimeSeconds"' in source for source in sources))
 
 
 if __name__ == "__main__":

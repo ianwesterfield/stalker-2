@@ -35,7 +35,8 @@ $GraphFile = Join-Path $OutDir 'BP_MolotovFire_EventGraph.t3d'
 $SourceGraphDir = Join-Path (Join-Path $ModRoot 'source') 'graphs'
 $StagedDir = "$ZoneKit\Stalker2\SavedMods\Staged\$PluginName\Windows"
 $GamePaksDir = "C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\Stalker2\Content\Paks"
-$GameModDir = "$GamePaksDir\~mods\$PluginName"
+# The molotov's three pak sets share one game folder.
+$GameModDir = "$GamePaksDir\~mods\MolotovCocktail"
 
 function Write-Stage([string]$name) {
   Write-Host "`n=== $name ===" -ForegroundColor Cyan
@@ -224,7 +225,7 @@ if (-not $SkipCook) {
 
 if (-not $SkipDeploy) {
   Write-Stage 'DEPLOY'
-  # The game consumes cooked containers; the matching source .uassets are snapshotted under zonekit\source.
+  # The game consumes cooked containers; the matching source .uassets are snapshotted under fire-runtime\source.
   $freshContainers = Get-ChildItem $StagedDir -Recurse -Include *.utoc, *.ucas, *.pak -ErrorAction SilentlyContinue |
   Where-Object LastWriteTime -gt (Get-Date).AddHours(-1)
   if (@($freshContainers).Count -ne 6) {

@@ -5,12 +5,12 @@ extracted/
 build/
 
 # Asset pipeline build artifacts — pipeline.ps1 regenerates everything here
-mods/molotov-cocktail/asset-pipeline/out/
-mods/molotov-cocktail/zonekit/out/
+mods/molotov-cocktail/bottle-assets/out/
+mods/molotov-cocktail/fire-runtime/out/
 mods/holstered-detector/out/
 
 # Vanilla game assets (export with FModel) and generated files that embed vanilla data
-mods/molotov-cocktail/asset-pipeline/ref/
+mods/molotov-cocktail/bottle-assets/ref/
 *.locres
 
 __pycache__/

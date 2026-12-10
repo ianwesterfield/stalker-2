@@ -6,7 +6,8 @@ Every tick the subsystem:
      fallback fuse runs out, or when it vanishes,
   2. once a second, burns NPCs standing in any live fire patch,
   3. lights the rag of a newly held molotov (douses it once thrown or put away) and kicks its physics awake,
-  4. updates the backpack's crafting button and checks pending recipes.
+  4. updates the backpack's crafting button and checks pending recipes,
+  5. flickers the lit rag's torch light.
 Detonate lays the fire pool (BP_MolotovFirePatch actors snapped to the ground, flames activated) and burns
 NPCs within the splash, since a manual Explode skips the cfg's concussion effects. Mark leaves probe
 folders on disk.
@@ -67,12 +68,20 @@ from blueprint_spec import (  # noqa: E402
     NIAGARA_COMPONENT_CLASS,
     NIAGARA_SYSTEM_CLASS,
     OBJ_CLASS,
+    POINT_LIGHT_CLASS,
+    POINT_LIGHT_COMPONENT_CLASS,
     POOL_BURN_INTERVAL_SECONDS,
     POOL_BURN_RADIUS,
     PROBE_FOLDER,
     RAG_BURN_START_PARAMETER,
     RAG_DROOP_PARAMETER,
     RAG_FIRE_BONE,
+    RAG_LIGHT_CASTS_SHADOWS,
+    RAG_LIGHT_COLOR,
+    RAG_LIGHT_FLICKER_DEPTH,
+    RAG_LIGHT_FLICKER_RATES,
+    RAG_LIGHT_LUMENS,
+    RAG_LIGHT_RADIUS,
     RAG_MATERIAL_SLOT,
     RAG_MUTED_EMITTERS,
     SKELETAL_MESH_ACTOR_CLASS,
@@ -92,6 +101,9 @@ ACTOR_COMPONENT_CLASS = "/Script/Engine.ActorComponent"
 EXPLOSION_BASE_CLASS = "/Script/Stalker2.ExplosionComponent"
 FILE_UTILS_CLASS = "/Script/BlueprintFileUtils.BlueprintFileUtilsBPLibrary"
 GAMEPLAY_STATICS_CLASS = "/Script/Engine.GameplayStatics"
+LIGHT_COMPONENT_CLASS = "/Script/Engine.LightComponent"
+LIGHT_COMPONENT_BASE_CLASS = "/Script/Engine.LightComponentBase"
+LOCAL_LIGHT_COMPONENT_CLASS = "/Script/Engine.LocalLightComponent"
 MATERIAL_INSTANCE_DYNAMIC_CLASS = "/Script/Engine.MaterialInstanceDynamic"
 MATERIAL_INTERFACE_CLASS = "/Script/Engine.MaterialInterface"
 NIAGARA_LIBRARY_CLASS = "/Script/Niagara.NiagaraFunctionLibrary"
@@ -104,6 +116,9 @@ STRING_CLASS = "/Script/Engine.KismetStringLibrary"
 
 COLLISION_ENABLED = enum_type("/Script/Engine.ECollisionEnabled")
 ATTACHMENT_RULE = enum_type("/Script/Engine.EAttachmentRule")
+COMPONENT_MOBILITY = enum_type("/Script/Engine.EComponentMobility")
+LIGHT_UNITS = enum_type("/Script/Engine.ELightUnits")
+LINEAR_COLOR = struct_type("/Script/CoreUObject.LinearColor")
 FIRST_PERSON_PRIMITIVE_TYPE = enum_type("/Script/Engine.EFirstPersonPrimitiveType")
 HIT_RESULT = struct_type("/Script/Engine.HitResult")
 TRANSFORM = struct_type("/Script/CoreUObject.Transform")
@@ -337,7 +352,7 @@ class MolotovGraph(GraphBuilder):
 
 def build_tick(builder: MolotovGraph) -> tuple[Node, Pin]:
     tick = builder.graph.event(SUBSYSTEM_PARENT_CLASS, "OnTick", {"DeltaTime": FLOAT}, (0, 0))
-    sequence = builder.then(tick, builder.graph.sequence(5, (260, 0)))
+    sequence = builder.then(tick, builder.graph.sequence(6, (260, 0)))
     return sequence, tick["DeltaTime"]
 
 
@@ -601,16 +616,21 @@ def build_douse(builder: MolotovGraph, entry: Pin, position) -> list[Pin]:
         builder.link(is_lit["else"], clear["execute"])
         exits = [clear["then"]]
 
-    sampler = builder.get("RagSampler", (x + 1000, y + 180))
-    has_sampler = builder.branch((x + 1200, y), builder.is_valid((x + 1200, y + 180), sampler))
+    # Attached actors outlive their parent, so the sampler and the torch light are destroyed in turn.
+    for column, variable_name in enumerate(("RagSampler", "RagLight")):
+        left = x + 1200 + column * 1000
+        actor = builder.get(variable_name, (left - 200, y + 180))
+        has_actor = builder.branch((left, y), builder.is_valid((left, y + 180), actor))
 
-    for exit_pin in exits:
-        builder.link(exit_pin, has_sampler["execute"])
+        for exit_pin in exits:
+            builder.link(exit_pin, has_actor["execute"])
 
-    destroy = builder.then(has_sampler, builder.action(ACTOR_CLASS, "K2_DestroyActor", (x + 1500, y), target=sampler))
-    clear_sampler = builder.then(destroy, builder.set("RagSampler", (x + 1800, y)))
-    builder.link(has_sampler["else"], clear_sampler["execute"])
-    return [clear_sampler["then"]]
+        destroy = builder.then(has_actor, builder.action(ACTOR_CLASS, "K2_DestroyActor", (left + 300, y), target=actor))
+        clear = builder.then(destroy, builder.set(variable_name, (left + 600, y)))
+        builder.link(has_actor["else"], clear["execute"])
+        exits = [clear["then"]]
+
+    return exits
 
 
 def build_rag_sampler(builder: MolotovGraph, entry: Pin, position) -> tuple[Pin, Pin]:
@@ -711,6 +731,92 @@ def build_rag_flame(builder: MolotovGraph, entry: Pin, position, *, sample_mesh:
         ))
 
 
+def build_rag_light(builder: MolotovGraph, entry: Pin, position) -> None:
+    """Spawn a movable, shadowless point light on the held bottle's rag bone so the rag lights the room."""
+    x, y = position
+    bottle = builder.get("HeldBottle", (x - 280, y + 240))
+    transform = builder.pure(
+        SCENE_COMPONENT_CLASS, "K2_GetComponentToWorld", (x - 280, y + 400), target=bottle, result_type=TRANSFORM,
+    )
+    spawn = builder.graph.spawn_actor(POINT_LIGHT_CLASS, (x, y))
+    builder.link(entry, spawn["execute"])
+    builder.link(builder.get("RagLightClass", (x - 280, y + 100)), spawn["Class"])
+    builder.link(transform, spawn["SpawnTransform"])
+    actor = spawn["ReturnValue"]
+    light = builder.component_of((x + 300, y + 600), actor, "PointLightComponentClass", POINT_LIGHT_COMPONENT_CLASS)
+    spawned = builder.then(spawn, builder.branch((x + 300, y), builder.is_valid((x + 300, y + 440), actor)))
+    builder.then(spawned, builder.numbered_mark((x + 600, y + 800), "rag-light-spawn-failed"), exec_pin="else")
+    remember = builder.then(spawned, builder.set("RagLight", (x + 600, y), value=actor))
+    # A placed PointLight is Stationary, which can neither follow the hands nor change brightness cheaply.
+    movable = builder.then(remember, builder.action(
+        SCENE_COMPONENT_CLASS, "SetMobility", (x + 900, y), target=light,
+        NewMobility=(COMPONENT_MOBILITY, "Movable"),
+    ))
+    units = builder.then(movable, builder.action(
+        LOCAL_LIGHT_COMPONENT_CLASS, "SetIntensityUnits", (x + 1200, y), target=light,
+        NewIntensityUnits=(LIGHT_UNITS, "Lumens"),
+    ))
+    intensity = builder.then(units, builder.action(
+        LIGHT_COMPONENT_CLASS, "SetIntensity", (x + 1500, y), target=light,
+        NewIntensity=(FLOAT, str(RAG_LIGHT_LUMENS)),
+    ))
+    red, green, blue = RAG_LIGHT_COLOR
+    color = builder.then(intensity, builder.action(
+        LIGHT_COMPONENT_CLASS, "SetLightColor", (x + 1800, y), target=light,
+        NewLightColor=(LINEAR_COLOR, f"(R={red},G={green},B={blue},A=1.0)"), bSRGB=(BOOL, "false"),
+    ))
+    radius = builder.then(color, builder.action(
+        LOCAL_LIGHT_COMPONENT_CLASS, "SetAttenuationRadius", (x + 2100, y), target=light,
+        NewRadius=(FLOAT, str(RAG_LIGHT_RADIUS)),
+    ))
+    shadows = builder.then(radius, builder.action(
+        LIGHT_COMPONENT_BASE_CLASS, "SetCastShadows", (x + 2400, y), target=light,
+        bNewValue=(BOOL, str(RAG_LIGHT_CASTS_SHADOWS).lower()),
+    ))
+    attach = builder.then(shadows, builder.action(
+        SCENE_COMPONENT_CLASS, "K2_AttachToComponent", (x + 2700, y), target=light, outputs={"ReturnValue": BOOL},
+        Parent=(object_type(SCENE_COMPONENT_CLASS), bottle), SocketName=(NAME, RAG_FIRE_BONE),
+        LocationRule=(ATTACHMENT_RULE, "SnapToTarget"), RotationRule=(ATTACHMENT_RULE, "KeepWorld"),
+        ScaleRule=(ATTACHMENT_RULE, "KeepWorld"), bWeldSimulatedBodies=(BOOL, "false"),
+    ))
+    attached = builder.branch((x + 3000, y), attach["ReturnValue"])
+    builder.then(attach, attached)
+    builder.then(attached, builder.numbered_mark((x + 3300, y + 300), "rag-light-attach-failed"), exec_pin="else")
+
+
+def build_rag_light_flicker(builder: MolotovGraph, entry: Pin) -> None:
+    """Swing the torch light's brightness on two Perlin octaves of game time."""
+    row = 17000
+    light_actor = builder.get("RagLight", (300, row + 200))
+    is_lit = builder.branch((600, row), builder.is_valid((600, row + 200), light_actor))
+    builder.link(entry, is_lit["execute"])
+    clock = builder.pure(GAMEPLAY_STATICS_CLASS, "GetTimeSeconds", (300, row + 400), result_type=DOUBLE)
+    slow_rate, fast_rate = RAG_LIGHT_FLICKER_RATES
+    slow = builder.pure(
+        MATH_CLASS, "PerlinNoise1D", (800, row + 400), result_type=FLOAT,
+        Value=(FLOAT, builder.math("Multiply_DoubleDouble", (560, row + 400), clock, str(slow_rate))),
+    )
+    # The offset keeps the fast octave out of step with the slow one at the same instant.
+    fast = builder.pure(
+        MATH_CLASS, "PerlinNoise1D", (800, row + 600), result_type=FLOAT,
+        Value=(FLOAT, builder.math(
+            "Add_DoubleDouble", (560, row + 700),
+            builder.math("Multiply_DoubleDouble", (560, row + 600), clock, str(fast_rate)), "17.3",
+        )),
+    )
+    noise = builder.math(
+        "Add_DoubleDouble", (1260, row + 500),
+        builder.math("Multiply_DoubleDouble", (1040, row + 400), slow, "0.7"),
+        builder.math("Multiply_DoubleDouble", (1040, row + 600), fast, "0.3"),
+    )
+    swing = builder.math("Multiply_DoubleDouble", (1480, row + 500), noise, str(RAG_LIGHT_LUMENS * RAG_LIGHT_FLICKER_DEPTH))
+    lumens = builder.math("Add_DoubleDouble", (1700, row + 500), swing, str(RAG_LIGHT_LUMENS))
+    light = builder.component_of((900, row + 200), light_actor, "PointLightComponentClass", POINT_LIGHT_COMPONENT_CLASS)
+    builder.then(is_lit, builder.action(
+        LIGHT_COMPONENT_CLASS, "SetIntensity", (1960, row), target=light, NewIntensity=(FLOAT, lumens),
+    ))
+
+
 def build_rag_fire(builder: MolotovGraph, sequence: Node) -> None:
     """Light the rag of each newly held molotov and douse it once thrown or put away.
 
@@ -721,7 +827,7 @@ def build_rag_fire(builder: MolotovGraph, sequence: Node) -> None:
     has_changed = build_held_bottle_search(builder, sequence, row)
     light_row = row + 1600
     douse_exits = build_douse(builder, has_changed["then"], (2000, light_row))
-    adopt_left = 4200
+    adopt_left = 5200
     adopt = builder.set(
         "LitBottle", (adopt_left, light_row), value=builder.get("HeldBottle", (adopt_left - 240, light_row + 160))
     )
@@ -736,7 +842,7 @@ def build_rag_fire(builder: MolotovGraph, sequence: Node) -> None:
         ),
     ))
     held = builder.then(is_holding, builder.numbered_mark((adopt_left + 880, light_row), "held"))
-    prepare = builder.then(held, builder.graph.sequence(2, (adopt_left + 1140, light_row)))
+    prepare = builder.then(held, builder.graph.sequence(3, (adopt_left + 1140, light_row)))
     light_left = adopt_left + 1400
 
     rag_material = builder.action(
@@ -772,6 +878,8 @@ def build_rag_fire(builder: MolotovGraph, sequence: Node) -> None:
         builder, sampler_ready, (light_left + 2700, light_row + 1100),
         sample_mesh=sample_mesh, system_variable="RagFireSystem", bone=RAG_FIRE_BONE, component_variable="RagFire",
     )
+    build_rag_light(builder, prepare["then_2"], (light_left, light_row + 2400))
+    build_rag_light_flicker(builder, sequence["then_5"])
 
 
 def build_hit_handler(builder: MolotovGraph) -> Node:
