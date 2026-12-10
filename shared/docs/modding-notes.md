@@ -157,6 +157,57 @@ widget's own `IconSettings.Brush` hold shared base materials, not the item's ico
 
 The UE4SS object dump shows live paths; use it to learn the names and typical offsets.
 
+## Driving the game clock from Blueprints (Time Zone, formerly Zone Clock)
+
+`TimeManager` exposes no reflected functions, so Time Zone drives the clock through console
+commands via `KismetSystemLibrary::ExecuteConsoleCommand` (null `SpecificPlayer` routes through the
+first player controller; X-commands and the engine's `set` both work in shipping). The mechanics
+below were measured live with a temporary UE4SS Lua probe:
+
+- **The visible HUD/PDA clock and the sky run on TimeManager's weather time.**
+  `XSetWeatherTime H M S` snaps them persistently — this is the only command that moves the
+  visible clock. Verified: night turned to afternoon daylight instantly.
+- `XSetGameTime H M S` sets only the internal counter `GameTimeSecondsDouble`
+  (visible seconds = counter × `RealToGameTimeCoef`, epoch `StartDate` in `CoreVariables.cfg`).
+  The display never re-derives after a jump (per-tick increments only), so this command alone
+  looks like it does nothing.
+- `GameHours`/`GameMinutes` are per-tick reflections: writing them snaps the display for one tick,
+  then it reverts. `CurrentDate` is a plain FDateTime that drives nothing visible, and the `set`
+  command can't import FDateTime anyway.
+- Direct Lua writes of `TimeManager.SpeedFactor = 0.0416667` measured 1.00 s/s visible clock and
+  1.0000 world dilation, but that did not establish safety for all gameplay systems. In the later
+  r5 playtest, walking inside a whirlwind anomaly became intermittent while aiming/camera stayed
+  normal. Switching to Game immediately recovered walking. r6 removes the reduced-rate command
+  and corrects absolute time every second at normal rates. In the r6 playtest, walking was normal,
+  but anomaly escape failed and HP refilled immediately after reaching zero; Game mode allowed
+  normal death. r7 removes `XSetGameTime` entirely, leaving internal gameplay time running normally
+  and syncing only weather time. In the r7 playtest the PDA stayed synced to local time, whirlwinds
+  damaged the player and could be escaped, and a gravitational anomaly behaved normally. Avoid
+  per-anomaly `SpeedFactor` exceptions: other gameplay systems likely depend on the same timer.
+- Do not infer success of a `set` console command from a direct Lua property write or a "sent"
+  log entry; those are different paths.
+- `XSetTimeSpeed <multiplier>` (what quests use, e.g. `10` during emissions) resets `SpeedFactor`
+  **and dilates the whole game**: Zone Clock r2 sent `0.0416667` and movement went unplayably
+  slow-motion, with MCM's tab vanishing from S2MM until `XSetTimeSpeed 1` restored it. Only ever
+  send `1`.
+- Vanilla quests set absolute time through a native quest node (`EQuestNodeType::SetTime`,
+  `InGameHours`/`InGameMinutes` — Faust bossfight, Benchmark), not through any console command.
+- The S2MM settings actor appears ~25 s after level load; a mod reading settings each tick picks
+  them up late but reliably.
+
+Kyiv time is computed in Blueprint math from `UtcNow`: UTC+2, or UTC+3 between 01:00 UTC on the last
+Sunday of March and of October. The last Sunday is day 31 minus
+`((ToUnixTimestamp(day 31) / 86400) + 4) % 7` days, using Int64 math.
+
+### MCM from a Zone Kit mod (not used)
+
+- The Zone Kit Python API can add functions and variables but not function parameters, and it can't
+  create K2 nodes. An MCM stub Blueprint therefore can't be generated headlessly.
+- S2MM 1.3.1's `S2MMCompat` is a cooked Blueprint plugin that declares a `ModConfigurationMenu`
+  dependency and calls MCM, which shows that a separate MCM bridge plugin works.
+- `E_MCM_SettingType` order: Bool 0, Int 1, Float 2, String 3, Transform 4, Vector 5, Rot 6,
+  ComboBox 7, Keybind 8, Button 9.
+
 ## Asset pipeline (Blender → Zone Kit → cook)
 
 ### Scale laundering (the big one)

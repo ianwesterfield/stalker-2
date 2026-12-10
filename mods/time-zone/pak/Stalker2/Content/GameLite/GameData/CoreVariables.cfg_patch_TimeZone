@@ -1,0 +1,3 @@
+DefaultConfig : struct.begin {bpatch}
+	RealToGameTimeCoef = 1
+struct.end

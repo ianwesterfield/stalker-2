@@ -8,6 +8,7 @@ build/
 mods/molotov-cocktail/bottle-assets/out/
 mods/molotov-cocktail/fire-runtime/out/
 mods/holstered-detector/out/
+mods/time-zone/out/
 
 # Vanilla game assets (export with FModel) and generated files that embed vanilla data
 mods/molotov-cocktail/bottle-assets/ref/
@@ -21,3 +22,7 @@ captures/
 
 bin/
 obj/
+
+# Secrets — never commit. Folder is kept, contents are not.
+secrets/*
+!secrets/.gitkeep

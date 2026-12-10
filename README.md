@@ -12,7 +12,7 @@ Projects here:
 | **ZoneAtlas**         | Cycle PDA map styles in-game (vanilla satellite, Topographic, Topographic Dark...) with a hotkey ([details](#zoneatlas--switch-pda-map-styles-in-game))         | Working in-game; auto-sync at launch, MCM cycle  |
 | **ZoneCodex**         | PDA encyclopedia of inventory, artifacts, consumables, mutants, factions, and blueprints, generated   from game data ([details](#zonecodex--pda-encyclopedia))             | Mock-tested; awaiting in-game validation         |
 | **Holstered Detector** | Stow the artifact detector without closing it (Mouse 5 / D-pad Down + detector) and it keeps beeping; key, gamepad modifier, volume and on/off in S2MM; Zone Kit Blueprint mod ([details](mods/holstered-detector/README.md)) | Registration paste fixed, stale S2MM removed; awaiting in-game test |
-
+| **Time Zone**         | Runs the in-game clock on your PC's local time or on Chornobyl (Kyiv) time, or leaves it vanilla; one S2MM option; Zone Kit Blueprint mod, formerly Zone Clock ([details](mods/time-zone/README.md)) | Deployed; in-game tested on PC (clock sync, sleep, anomalies, region travel, guide fast travel) |
 ## Layout
 
 ```
