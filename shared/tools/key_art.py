@@ -25,6 +25,8 @@ CANVAS = (20, 23, 21)
 GREEN = (168, 186, 128)
 OFF_WHITE = (240, 236, 227)
 PANEL_BORDER = (88, 83, 72)
+# The comparison sheets carry no wordmark; their caption line starts just inside the frame.
+SHEET_HEADER_TOP = 22
 RUST = (139, 76, 40)
 TEXT_SECONDARY = (190, 192, 184)
 
@@ -448,9 +450,7 @@ def badge(
 def sheet_header(image: Image.Image, subtitle: str) -> int:
     draw = ImageDraw.Draw(image)
     width = image.width
-    title = draw_wordmark([Word("PANINI", AMBER), Word("PRESS", OFF_WHITE)], 58, seed=7)
-    image.alpha_composite(title, ((width - title.width) // 2, 14))
-    top = 14 + title.height
+    top = SHEET_HEADER_TOP
     letters = label_font(17)
     tracking = 1.2
     text_width = tracked_length(subtitle, letters, tracking)
@@ -475,7 +475,7 @@ def sheet_canvas(size: tuple[int, int]) -> Image.Image:
 
 def edge_comparison(assets: Path) -> None:
     frames = assets / "edge-comparison"
-    image = sheet_canvas((940, 990))
+    image = sheet_canvas((940, 923))
     top = sheet_header(image, "ULTRAWIDE SCREEN-EDGE SCALE COMPARISON  ·  FOV 125")
     rows = [
         (
@@ -517,7 +517,7 @@ def edge_comparison(assets: Path) -> None:
 
 def pan_sequence(assets: Path) -> None:
     raw = assets / "pan-sequence" / "raw"
-    image = sheet_canvas((1386, 720))
+    image = sheet_canvas((1386, 653))
     top = sheet_header(image, "ULTRAWIDE PAN SEQUENCE  ·  FOV 125")
     draw = ImageDraw.Draw(image)
     columns = [(36, "CENTER"), (478, "MID-PAN"), (920, "NEAR EDGE")]
