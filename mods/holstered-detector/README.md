@@ -14,20 +14,25 @@ editor's mod publishing (Steam Workshop / mod.io; console availability depends o
 | PC       | **Mouse 5** (`ThumbMouseButton2`) toggles draw / leave-open stow          |
 | Gamepad  | Hold **D-pad Down** while pressing the vanilla detector button to stow it |
 
-## Settings (S2MM)
+## Settings
 
-With [S2MM](https://www.nexusmods.com/stalker2heartofchornobyl/mods/3392) 1.3+ installed, the settings
-are under **Esc > MODS > S2MM > Holstered Detector** and apply live. Without S2MM, the mod runs on the defaults.
+Open **Options > Holstered Detector**, the tab after Accessibility, on the title screen or in the
+pause menu. The rows are the game's own and apply within half a second. The tab needs no other mod.
 
-| Setting               | Options                                                           | Default |
-| --------------------- | ----------------------------------------------------------------- | ------- |
-| Enabled               | on / off                                                          | on      |
-| Leave-open key (PC)   | Mouse 5, Mouse 4, Middle mouse, Caps Lock, Left Alt, Off          | Mouse 5 |
-| Gamepad stow modifier | D-pad Down/Up/Left/Right, Left bumper, Right bumper, Off          | D-pad Down |
-| Beep volume           | 0-100 % (step 5)                                                  | 100     |
+| Setting                       | Options                                                  | Default    |
+| ----------------------------- | -------------------------------------------------------- | ---------- |
+| Enabled                       | Enabled / Disabled                                       | Enabled    |
+| Leave-open stow (PC)          | Mouse 5, Mouse 4, Middle mouse, Caps Lock, Left Alt, Off | Mouse 5    |
+| Leave-open modifier (gamepad) | D-pad Down/Up/Left/Right, Left bumper, Right bumper, Off | D-pad Down |
+| Holstered beep volume         | 0-100 % (step 5)                                         | 100        |
 
-The keys are choices rather than a key picker because S2MM's picker cannot capture mouse or gamepad
-buttons. S2MM stores a choice as its index, so new options are only ever appended.
+The keys are choices rather than a key picker: the game has no key-binding row a mod can add.
+A choice is saved as its position, so new options are only ever appended.
+
+Settings are saved in Holstered Detector's own file
+(`%LOCALAPPDATA%\Stalker2\Saved\HolsteredDetector\settings.sav`), not in game saves.
+**Upgrading from the S2MM version:** values set in S2MM do not carry over, so set your preferences
+again on the new tab. The defaults are unchanged.
 
 - Normal stow (detector key, weapon swap, ...) closes it: no beeps.
 - The configured PC key also draws a holstered detector, whether the last stow left it open or closed.
@@ -37,10 +42,14 @@ buttons. S2MM stores a choice as its index, so new options are only ever appende
 
 ## How it works
 
-`BP_HolsteredDetector` is a `ModWorldSubsystem` Blueprint whose `OnTick`:
+`BP_HolsteredDetector` is a `ModWorldSubsystem` Blueprint. On every tick it keeps one
+`WBP_HolsteredDetector_Options` widget in the viewport, including on the title screen. That widget is
+never seen and takes no clicks; it ticks while the game is paused, so it adds the tab and its rows
+to the Options screen, holds the values and saves them (the shared generators in
+`shared/zonekit`, as in Panini Press and Time Zone). With a player in a level, `OnTick` then runs:
 
-0. **Settings** - copies Enabled / key choices / volume from the S2MM settings actor
-   (`BP_HolsteredDetector_S2MM`) if it exists; otherwise the class defaults stay in effect.
+0. **Settings** - copies Enabled / key choices / volume from the options widget, each held within
+   its row's range (the settings file can hold anything) and rounded to a whole choice or percent.
 1. **Stow tracking** - while the detector is in hand it remembers the equipped detector SID; the
    leave-open key requests a stow via `EquipDetector` (falling back to `EquipLastHeldItem` after 1.5 s).
    The same key draws the detector when holstered. When the detector leaves the hands, "left open" =
@@ -63,32 +72,33 @@ main-hand only, and the detector is a support-hand item.
 
 ## Build
 
-Python cannot create Blueprint nodes, so the Event Graph is generated as T3D (copy/paste text) by
-`editor/build_graph.py` and pasted once in the editor. The S2MM settings actor and its starter subsystem
-come from the vendored [S2MM Modder Toolkit](vendor/s2mm-toolkit/) (MIT), driven by `setup_mod.py`.
-
-Prerequisite: S2MM's kit package (`ZoneKit\Mods\S2MM` in the toolkit download) copied to
-`<Zone Kit>\Stalker2\Mods\S2MM`. It is a dependency only and is never packed into this mod.
+Python cannot create Blueprint nodes, so both Event Graphs are generated as T3D (copy/paste text) by
+`editor/build_graph.py` and pasted in the editor: the options widget's from the shared
+`shared/zonekit/options_graph.py`, the subsystem's from `build_graph.py` itself.
 
 ```powershell
 cd mods\holstered-detector\scripts
-.\pipeline.ps1 -Setup   # Zone Kit closed: plugin, GameFeatureData, S2MM actor + starter, Blueprint/variables;
-                        # opens an always-on-top copy window with the three pastes and prints the steps
-# Zone Kit, HolsteredDetector selected:
-#   Ctrl+P BP_S2MM_Manager (loads S2MM so the pastes resolve)
-#   paste 1 -> BP_HolsteredDetector_S2MM, 2 -> BP_HolsteredDetector_S2MMSubsystem,
-#   3 -> BP_HolsteredDetector (Event Graph: Ctrl+A, Delete, Ctrl+V, Compile, Save)
-#   File > Save All, press Package once, close Zone Kit
-.\pipeline.ps1          # verify (compiles + saves, graphs present, defaults, data asset) -> GSCCookMod -> deploy
+.\pipeline.ps1 -Setup -Reset # Zone Kit closed. -Reset is needed once for the S2MM cutover: it recreates
+                             # BP_HolsteredDetector without stale S2MM nodes. Removes the S2MM assets,
+                             # creates the Options tab assets, and opens an always-on-top copy window.
+# Zone Kit, HolsteredDetector selected (Ctrl+A, Delete, Ctrl+V in each graph, then Compile and Save):
+#   Copy 1 -> WBP_HolsteredDetector_Options, Graph tab ("Do Nothing" if asked to fix self context)
+#   Copy 2 -> BP_HolsteredDetector, Event Graph
+#   File > Save All, press Package once (the S2MM starter subsystem is gone), close Zone Kit
+.\pipeline.ps1                # verify (compiles + saves, revisions and texts, defaults, data asset) -> cook -> deploy
 ```
 
-After changing the graph, rerun `.\pipeline.ps1 -Setup -Reset` (deletes and recreates the Blueprint),
-paste again, then `.\pipeline.ps1`. Package is only needed again if a subsystem Blueprint is added or renamed.
+On the cutover run, `-Setup -Reset` can stop with compiler errors from the S2MM subsystem it has just
+deleted (it stays loaded for that session). The assets are gone by then, so run `.\pipeline.ps1 -Setup` again.
+
+After changing a generator, give its graph a new revision in `editor/blueprint_spec.py`, record the
+fingerprint `build_graph.py` prints in `PasteTests`, rerun `.\pipeline.ps1 -Setup`, paste the changed
+graph again, then `.\pipeline.ps1`. Package is only needed again if a subsystem Blueprint is added or
+removed. Tests (from `editor`): `python -m unittest test_build_graph` and `python -m ruff check .`.
 
 For a local PC install, keep both cooked `.pak` / `.ucas` / `.utoc` sets together under
 `Stalker2\Content\Paks\~mods\HolsteredDetector`. The New Content pak already contains the plugin
 descriptor. Move any old `Stalker2\Mods\HolsteredDetector` test install out of the game directory.
-For the settings menu, install the S2MM **main file**, not the Mod Author Toolkit, in the game.
 
 Zone Kit quirks this build works around:
 
@@ -96,9 +106,7 @@ Zone Kit quirks this build works around:
   are Blueprint variables whose class defaults `setup_mod.py` sets; the graph reads the variables.
   The danger RTPC is set by name.
 - A GUI save can skip the compile, which leaves no `ExecuteUbergraph`. `verify_mod.py` compiles and
-  saves headlessly. It also checks for the `holstereddetector` registration ID: the settings actor's
-  original S2MM template graph can compile but won't add this mod to the menu. If this check fails,
-  replace only the settings actor's Event Graph with Copy 1, then Compile and Save in that Blueprint window.
+  saves headlessly.
 - `GSCCookMod` needs `-PackageClassifierOutputDir`; the pipeline writes `out/classifier/` itself.
 - The game only starts `ModWorldSubsystem`s listed in a `ModWorldSubsystemDataAsset`
   (`Autogenerated_<n>_WorldSubsystemData`). Only the GUI's Package writes its list (the property is not
@@ -106,20 +114,24 @@ Zone Kit quirks this build works around:
   The cook puts this asset in Override Content, matching Zone Kit; the Blueprints go in New Content.
 - Pasted typed `false`/`0` pin defaults are dropped, so the graph feeds such pins from `Not(true)`.
 - `MakeInstancedStruct` / `GetInstancedStructValue` paste only as `K2Node_InstancedStruct` nodes.
-- The graph's comment box carries a revision string. `verify_mod.py` refuses a saved Blueprint that lacks
-  the current revision string, so a stale paste is never cooked.
+- Each graph's comment box carries a revision string. `verify_mod.py` refuses a saved Blueprint that lacks
+  the current revision string, or the options widget if a label, description or choice text is missing,
+  so a stale paste is never cooked.
+- Create Widget's return pin is rebuilt from `OptionsClass` (a `UserWidget` class), so the graph casts
+  it to the options class before storing it.
 
-| File                      | Role                                                          |
-| ------------------------- | ------------------------------------------------------------- |
-| `editor/blueprint_spec.py` | Names, key tables, S2MM settings, timings, detector table, variables |
-| `../../shared/zonekit/t3d.py` | T3D node/pin writer and graph vocabulary, shared with the Molotov Zone Kit port |
-| `editor/build_graph.py`    | Event Graph generator -> `out/BP_HolsteredDetector_EventGraph.t3d` |
-| `editor/build_settings.py` | S2MM `s2mm_settings.json` writer                              |
-| `editor/setup_mod.py`      | Headless asset creation (editor Python) + `s2mm_make.py`      |
-| `../../shared/zonekit/subsystem_data.py` | Finds and reads back the subsystem data asset (shared) |
-| `editor/verify_mod.py`     | Headless compile + paste + data asset check                   |
-| `scripts/pipeline.ps1`     | Setup / verify / cook / deploy                                |
-| `vendor/s2mm-toolkit/`     | S2MM Modder Toolkit 1.3.0 scripts (MIT)                       |
+| File                                     | Role                                                                    |
+| ---------------------------------------- | ----------------------------------------------------------------------- |
+| `editor/blueprint_spec.py`               | Names, key tables, settings, revisions, timings, detector table, variables |
+| `../../shared/zonekit/t3d.py`            | T3D node/pin writer and graph vocabulary (shared)                       |
+| `../../shared/zonekit/options_graph.py`, `options_tab.py`, `widget_graph.py` | The Options tab and rows (shared with Panini Press and Time Zone) |
+| `editor/build_graph.py`                  | Writes `out/BP_HolsteredDetector_EventGraph.t3d` and `out/WBP_HolsteredDetector_Options_EventGraph.t3d` |
+| `editor/test_build_graph.py`             | Graph tests, including settings held in range and paste fingerprints    |
+| `editor/setup_mod.py`                    | Headless asset creation (editor Python); removes the S2MM assets        |
+| `../../shared/zonekit/subsystem_data.py` | Finds and reads back the subsystem data asset (shared)                  |
+| `editor/verify_mod.py`                   | Headless compile + paste + defaults + data asset check                  |
+| `scripts/pipeline.ps1`                   | Setup / verify / cook / deploy                                          |
+| `scripts/copy_window.cmd`                | Always-on-top window that copies each paste                             |
 
 ## In-game test
 
@@ -127,14 +139,21 @@ Zone Kit quirks this build works around:
    Press Mouse 5 again: the detector draws. Press it again: it stows and resumes holstered beeping.
 2. Draw it, stow normally: silence.
 3. Gamepad: hold D-pad Down + detector button: beeping continues.
-4. S2MM: change the key to Mouse 4 and the volume to 50, then repeat step 1; toggle Enabled off and the beeping stops.
+4. Options tab: on the title screen, open Options. A **Holstered Detector** tab should follow
+   Accessibility (and Panini Press or Time Zone, if installed), with its heading and four rows styled
+   like the game's own. They read Enabled, Mouse 5, D-pad Down and 100. Select it with a click and
+   with Q/E in both directions, then check the other tabs still work. Move between the rows with the
+   arrow keys and the mouse: the panel on the right should show each row's name and description.
+   In the pause menu, change the key to Mouse 4 and the volume to 50, then repeat step 1; set Enabled
+   to Disabled and the beeping stops. Quit, restart, and confirm the values stuck and
+   `Saved\HolsteredDetector\settings.sav` exists.
 5. Leave it holstered open, save, quit to menu and load: beeping resumes without drawing. Stow normally,
    save and load: silence.
 
 ## Known limits / open questions
 
 - The holstered beep rate is the mod's own distance-based timing, not the native in-hand rate.
-- D-pad Down may share a vanilla binding; pick another gamepad modifier in S2MM if so.
+- D-pad Down may share a vanilla binding; pick another gamepad modifier on the Options tab if so.
 - Beep loudness/pitch scale of the Wwise RTPC is matched by curve, not by ear yet.
 - PC behavior has been tested in-game. Controller and console behavior still need platform testing;
-  console distribution also depends on GSC's publishing support and S2MM availability.
+  console distribution also depends on GSC's publishing support.

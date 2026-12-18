@@ -4,12 +4,14 @@
     (references are hard package dependencies)
   * each pasted Event Graph compiled: Python cannot enumerate graph nodes, but a compiled Blueprint
     with event-graph nodes carries an ExecuteUbergraph function in its saved package
-  * the settings actor contains this mod's registration, not just S2MM's template graph
   * BP_HolsteredDetector's graph carries the current GRAPH_REVISION comment (no stale paste)
-  * the ModWorldSubsystemDataAsset that Zone Kit's Package wrote lists both subsystems
+  * the options widget carries its revision, setting labels, descriptions, choices and save slot
+  * no S2MM asset or plugin dependency is left, and the Options assets carry their defaults
+  * the ModWorldSubsystemDataAsset that Zone Kit's Package wrote lists only BP_HolsteredDetector
 Compiler errors surface as LogBlueprint/[Compiler] lines that scripts/pipeline.ps1 gates on.
 """
 
+import json
 import os
 import sys
 
@@ -19,22 +21,44 @@ EDITOR_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, EDITOR_DIR)
 sys.path.insert(0, os.path.join(EDITOR_DIR, "..", "..", "..", "shared", "zonekit"))
 
-from blueprint_spec import (  # noqa: E402
+from subsystem_data import subsystem_data_problems
+
+from blueprint_spec import (
+    ANCHOR_ROW_NAME,
+    ANCHOR_TAB_NAME,
     BLUEPRINT_CLASS,
     BLUEPRINT_PATH,
     CLASS_DEFAULTS,
+    DISABLED_TEXT,
+    DISPLAY_NAME,
+    ENABLED_TEXT,
+    FOCUSABLE_ROW_PATH,
+    GAME_PAGE_PATH,
     GRAPH_REVISION,
+    HEADING_PATH,
+    LEGACY_S2MM_FOLDER,
+    OPTIONS_DEFAULTS,
+    OPTIONS_NAME,
+    OPTIONS_PATH,
+    OPTIONS_REFERENCES,
+    OPTIONS_REVISION,
+    PANEL_DESCRIPTION_NAME,
+    PANEL_TITLE_NAME,
     PLUGIN_NAME,
-    S2MM_MOD_ID,
-    S2MM_PROVIDER_PATH,
-    S2MM_STARTER_CLASS,
-    S2MM_STARTER_PATH,
+    ROW_LABEL_NAME,
+    ROW_VALUE_NAME,
+    SAVE_PATH,
+    SAVE_SLOT,
+    SETTING_DEFAULTS,
+    SETTINGS,
+    STYLE_SOURCE_NAME,
+    TAB_LABEL_NAME,
+    TAB_LINE_NAME,
     VALUE_DEFAULTS,
     VARIABLES,
 )
-from subsystem_data import subsystem_data_problems  # noqa: E402
 
-PASTED_BLUEPRINTS = [BLUEPRINT_PATH, S2MM_PROVIDER_PATH, S2MM_STARTER_PATH]
+PASTED_BLUEPRINTS = [BLUEPRINT_PATH, OPTIONS_PATH]
 
 
 def report(message: str) -> None:
@@ -97,15 +121,11 @@ def has_fstring(package_data: bytes, text: str) -> bool:
     return (len(literal).to_bytes(4, "little") + literal) in package_data
 
 
-def has_s2mm_registration(package_data: bytes, mod_id: str) -> bool:
-    return b"S2MM_AddMod\0" in package_data and has_fstring(package_data, mod_id)
-
-
 def blueprint_status(blueprint: unreal.Blueprint) -> str:
     # UBlueprint::Status is not always reflected; the cook log's [Compiler] lines are the fallback gate.
     try:
         return str(blueprint.get_editor_property("status"))
-    except Exception:
+    except Exception:  # noqa: BLE001
         return "unavailable"
 
 
@@ -132,24 +152,122 @@ def compile_and_check(asset_path: str) -> list[str]:
     if f"ExecuteUbergraph_{blueprint_name}".encode("ascii") not in package_data:
         problems.append(f"{asset_path} has no compiled Event Graph in its saved package (paste, compile, save)")
 
-    if asset_path == S2MM_PROVIDER_PATH and not has_s2mm_registration(package_data, S2MM_MOD_ID):
-        problems.append(
-            f"{blueprint_name} does not register {S2MM_MOD_ID}; "
-            "replace its Event Graph with Copy 1 (paste_provider.txt), Compile, then Save in the Blueprint editor"
-        )
-
     if asset_path == BLUEPRINT_PATH and not has_fstring(package_data, GRAPH_REVISION):
         problems.append(
             f"{blueprint_name} has an older Event Graph; "
-            "replace it with Copy 3 (paste_detector.txt), Compile, then Save in the Blueprint editor"
+            "replace it with Copy 2 (the runtime graph), Compile, then Save in the Blueprint editor"
         )
+
+    if asset_path == OPTIONS_PATH:
+        literals = [
+            OPTIONS_REVISION,
+            SAVE_SLOT,
+            DISPLAY_NAME,
+            ENABLED_TEXT,
+            DISABLED_TEXT,
+            ANCHOR_ROW_NAME,
+            ANCHOR_TAB_NAME,
+            ROW_LABEL_NAME,
+            ROW_VALUE_NAME,
+            PANEL_TITLE_NAME,
+            PANEL_DESCRIPTION_NAME,
+            TAB_LABEL_NAME,
+            TAB_LINE_NAME,
+            *[text for setting in SETTINGS for text in (setting["label"], setting["description"], *setting.get("choices", []))],
+        ]
+
+        for literal in literals:
+            if not has_fstring(package_data, literal):
+                problems.append(
+                    f"{blueprint_name} is missing the options text {literal!r}; "
+                    "replace its Graph with Copy 1 (the options graph), Compile, then Save"
+                )
+
+    return problems
+
+
+def options_problems() -> list[str]:
+    problems = []
+    options = unreal.load_asset(OPTIONS_PATH)
+
+    if options is None:
+        return [f"{OPTIONS_PATH} not found (run pipeline.ps1 -Setup)"]
+
+    defaults = unreal.get_default_object(unreal.BlueprintEditorLibrary.generated_class(options))
+
+    for variable_name, expected in OPTIONS_DEFAULTS.items():
+        if defaults.get_editor_property(variable_name) != expected:
+            problems.append(f"{OPTIONS_NAME}.{variable_name} does not default to {expected!r}")
+
+    for variable_name, expected_path in OPTIONS_REFERENCES.items():
+        reference = defaults.get_editor_property(variable_name)
+
+        if reference is None or reference.get_path_name() != expected_path:
+            problems.append(f"{OPTIONS_NAME}.{variable_name} does not point to {expected_path}")
+
+    if defaults.get_editor_property("visibility") != unreal.SlateVisibility.HIT_TEST_INVISIBLE:
+        problems.append(f"{OPTIONS_NAME} must be hit-test invisible so it does not block the game's menu")
+
+    return problems
+
+
+def menu_asset_problems() -> list[str]:
+    problems = []
+    plugin_dir = os.path.join(unreal.Paths.project_dir(), "Mods", PLUGIN_NAME)
+    descriptor_path = os.path.join(plugin_dir, f"{PLUGIN_NAME}.uplugin")
+
+    with open(descriptor_path, encoding="utf-8-sig") as descriptor_file:
+        descriptor = json.load(descriptor_file)
+
+    dependencies = [plugin["Name"] for plugin in descriptor.get("Plugins", [])]
+
+    if "S2MM" in dependencies:
+        problems.append(f"{descriptor_path} still declares S2MM as a plugin dependency")
+
+    if unreal.EditorAssetLibrary.list_assets(LEGACY_S2MM_FOLDER, recursive=True):
+        problems.append(f"{LEGACY_S2MM_FOLDER} still contains legacy S2MM assets (run pipeline.ps1 -Setup)")
+
+    save_game = unreal.load_asset(SAVE_PATH)
+
+    if save_game is None:
+        problems.append(f"{SAVE_PATH} not found (run pipeline.ps1 -Setup)")
+    else:
+        defaults = unreal.get_default_object(unreal.BlueprintEditorLibrary.generated_class(save_game))
+
+        for setting_id, expected in SETTING_DEFAULTS.items():
+            if defaults.get_editor_property(setting_id) != expected:
+                problems.append(f"{SAVE_PATH}.{setting_id} does not default to {expected}")
+
+    row_class = unreal.load_asset(FOCUSABLE_ROW_PATH)
+
+    if row_class is None:
+        problems.append(f"{FOCUSABLE_ROW_PATH} not found (run pipeline.ps1 -Setup)")
+    elif not unreal.get_default_object(unreal.BlueprintEditorLibrary.generated_class(row_class)).get_editor_property("is_focusable"):
+        problems.append(f"{FOCUSABLE_ROW_PATH} must be focusable")
+
+    unreal.load_asset(GAME_PAGE_PATH)
+    page_class = GAME_PAGE_PATH.rsplit("/", 1)[-1] + "_C"
+    style = unreal.find_object(None, f"{GAME_PAGE_PATH}.{page_class}:WidgetTree.{STYLE_SOURCE_NAME}")
+    heading = unreal.load_asset(HEADING_PATH)
+
+    if style is None:
+        problems.append(f"{GAME_PAGE_PATH} has no {STYLE_SOURCE_NAME} heading")
+    elif heading is None:
+        problems.append(f"{HEADING_PATH} not found (run pipeline.ps1 -Setup)")
+    else:
+        heading_defaults = unreal.get_default_object(unreal.BlueprintEditorLibrary.generated_class(heading))
+        style_id = str(style.get_editor_property("text_settings").get_editor_property("font_style_id"))
+        heading_id = str(heading_defaults.get_editor_property("text_settings").get_editor_property("font_style_id"))
+
+        if heading_id != style_id or heading_defaults.get_editor_property("enable_localization"):
+            problems.append(f"{HEADING_PATH} does not carry the game's heading style and fixed text")
 
     return problems
 
 
 def main() -> None:
     asset_registry = unreal.AssetRegistryHelpers.get_asset_registry()
-    asset_registry.scan_paths_synchronous(["/S2MM", f"/{PLUGIN_NAME}"], True)
+    asset_registry.scan_paths_synchronous([f"/{PLUGIN_NAME}"], True)
     problems = []
 
     for asset_path in PASTED_BLUEPRINTS:
@@ -161,7 +279,9 @@ def main() -> None:
         generated_class = unreal.BlueprintEditorLibrary.generated_class(blueprint)
         problems += check_class_defaults(unreal.get_default_object(generated_class))
 
-    problems += subsystem_data_problems(PLUGIN_NAME, [BLUEPRINT_CLASS, S2MM_STARTER_CLASS])
+    problems += options_problems()
+    problems += menu_asset_problems()
+    problems += subsystem_data_problems(PLUGIN_NAME, [BLUEPRINT_CLASS])
 
     for problem in problems:
         report(f"PROBLEM {problem}")

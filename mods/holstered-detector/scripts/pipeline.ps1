@@ -1,12 +1,12 @@
-# HolsteredDetector build pipeline: graph T3D + S2MM settings -> headless setup -> (pastes) -> verify -> cook -> deploy.
+# HolsteredDetector build pipeline: graph T3D -> headless setup -> (pastes) -> verify -> cook -> deploy.
 # Usage:
-#   .\pipeline.ps1 -Setup          create plugin, GameFeatureData, S2MM settings actor + starter, Blueprint + variables;
-#                                  open the copy window with the three pastes
-#   .\pipeline.ps1 -Setup -Reset   same, but recreate BP_HolsteredDetector from scratch (to re-paste a changed graph)
+#   .\pipeline.ps1 -Setup          create plugin, GameFeatureData, the Options tab assets, Blueprint + variables;
+#                                  remove the former S2MM assets; open the copy window with the two pastes
+#   .\pipeline.ps1 -Setup -Reset   same, but recreate BP_HolsteredDetector from scratch (needed once for the
+#                                  S2MM cutover, so no stale S2MM nodes survive)
 #   (paste in Zone Kit with the copy window, following the steps -Setup prints; save; press Package once, which
-#    writes the ModWorldSubsystemDataAsset the game needs to start the subsystems; close Zone Kit)
+#    writes the ModWorldSubsystemDataAsset the game needs to start the subsystem; close Zone Kit)
 #   .\pipeline.ps1                 verify the pasted graphs compile, cook, deploy to the game
-# Needs S2MM's kit package in <Zone Kit>\Stalker2\Mods\S2MM (from the S2MM Modder Toolkit download, ZoneKit\Mods\S2MM).
 # Commandlet exit codes are unreliable (boot noise), so every editor stage gates on log sentinels.
 [CmdletBinding()]
 param(
@@ -21,7 +21,6 @@ $ErrorActionPreference = 'Stop'
 $ModRoot = Split-Path $PSScriptRoot -Parent
 $EditorDir = Join-Path $ModRoot 'editor'
 $OutDir = Join-Path $ModRoot 'out'
-$ToolkitDir = Join-Path $ModRoot 'vendor\s2mm-toolkit'
 
 $PluginName = 'HolsteredDetector'
 $ZoneKit = 'C:\Program Files\Epic Games\STALKER2ZoneKit'
@@ -33,11 +32,9 @@ $PluginFile = "$PluginDir\$PluginName.uplugin"
 $PluginMount = "$ZoneKit\Stalker2\Plugins\$PluginName"
 $TemplateDir = "$ZoneKit\Stalker2\Mods\Test"
 $TemplateMount = "$ZoneKit\Stalker2\Plugins\Test"
-$S2MMDir = "$ZoneKit\Stalker2\Mods\S2MM"
-$S2MMMount = "$ZoneKit\Stalker2\Plugins\S2MM"
-$S2MMOutDir = "$PluginDir\S2MM\out"
-$SettingsFile = "$PluginDir\S2MM\s2mm_settings.json"
+$LegacyS2MMDir = "$PluginDir\S2MM"
 $GraphFile = Join-Path $OutDir 'BP_HolsteredDetector_EventGraph.t3d'
+$OptionsGraphFile = Join-Path $OutDir 'WBP_HolsteredDetector_Options_EventGraph.t3d'
 $StagedDir = "$ZoneKit\Stalker2\SavedMods\Staged\$PluginName\Windows"
 $GamePaksDir = "C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\Stalker2\Content\Paks"
 $GameModDir = "$GamePaksDir\~mods\$PluginName"
@@ -52,26 +49,19 @@ function Stop-Pipeline([string]$message) {
 }
 
 function Assert-EditorClosed {
-  if (Get-Process -Name 'Stalker2ModEditor-Win64-Shipping' -ErrorAction SilentlyContinue) {
+  if (Get-Process -Name 'Stalker2ModEditor-Win64-Shipping', 'Stalker2ModEditor-Win64-Shipping-Cmd' -ErrorAction SilentlyContinue) {
     Stop-Pipeline 'Zone Kit is open; save your work and close it first (headless runs and cooks read disk state)'
   }
 }
 
-function Assert-S2MMKit {
-  if (-not (Test-Path "$S2MMDir\Content\Core\BP_S2MM_Manager.uasset")) {
-    Stop-Pipeline "S2MM's kit package is missing: copy ZoneKit\Mods\S2MM from the S2MM Modder Toolkit download to $S2MMDir"
-  }
-}
-
 function Write-PluginDescriptor([bool]$isExplicitlyLoaded) {
-  # Same descriptor Zone Kit writes for game-feature mods (see Mods\Test\Test.uplugin), plus the S2MM
-  # dependency s2mm_make.py adds. S2MM is never packed into the mod; without it the mod runs on defaults.
+  # Same descriptor Zone Kit writes for game-feature mods (see Mods\Test\Test.uplugin).
   $descriptor = [ordered]@{
     FileVersion                = 3
     Version                    = 2
     VersionName                = '1.1'
     FriendlyName               = 'Holstered Detector'
-    Description                = 'Stow the detector without closing it (Mouse 5, or hold D-pad Down while stowing) and it keeps beeping for artifacts. Settings in S2MM.'
+    Description                = 'Stow the detector without closing it (Mouse 5, or hold D-pad Down while stowing) and it keeps beeping for artifacts. Settings on its own Options tab.'
     Category                   = 'Game Features'
     CreatedBy                  = 'Ian Westerfield'
     CreatedByURL               = ''
@@ -86,7 +76,6 @@ function Write-PluginDescriptor([bool]$isExplicitlyLoaded) {
     ExplicitlyLoaded           = $isExplicitlyLoaded
     BuiltInInitialFeatureState = 'Registered'
     Mod                        = $true
-    Plugins                    = @([ordered]@{ Name = 'S2MM'; Enabled = $true })
   }
   $descriptor | ConvertTo-Json -Depth 4 | Set-Content $PluginFile -Encoding utf8
 }
@@ -98,15 +87,12 @@ function Mount-AsPlugin([string]$sourceDir, [string]$mountDir, [string]$pluginFi
 }
 
 function Invoke-EditorPython([string]$scriptName, [string]$logName, [string[]]$requiredSentinels) {
-  # The commandlet only mounts non-explicit plugins under Plugins\, so mount the mod, S2MM and the GSC
+  # The commandlet only mounts non-explicit plugins under Plugins\, so mount the mod and the GSC
   # template (for the GameFeatureData) there as ordinary plugins for the duration of the run.
   $log = Join-Path $OutDir $logName
   Write-PluginDescriptor $false
   New-Item -ItemType Junction -Path $PluginMount -Target $PluginDir | Out-Null
   Mount-AsPlugin $TemplateDir $TemplateMount 'Test.uplugin'
-  Mount-AsPlugin $S2MMDir $S2MMMount 'S2MM.uplugin'
-  $env:S2MM_SETTINGS = $SettingsFile
-  $env:S2MM_TOOLKIT = $ToolkitDir
 
   try {
     & $EditorCmd $Uproject -run=pythonscript -script="$($EditorDir.Replace('\', '/'))/$scriptName" -stdout -FullStdOutLogOutput `
@@ -114,11 +100,11 @@ function Invoke-EditorPython([string]$scriptName, [string]$logName, [string[]]$r
   }
   finally {
     cmd /c rmdir $PluginMount
-    Remove-Item $TemplateMount, $S2MMMount -Recurse -Force
+    Remove-Item $TemplateMount -Recurse -Force
     Write-PluginDescriptor $true
   }
 
-  Select-String -Path $log -Pattern 'SETUP |VERIFY |\[S2MM make\]|LogBlueprint: (Error|Warning)|\[Compiler\]' | ForEach-Object Line
+  Select-String -Path $log -Pattern 'SETUP |VERIFY |LogBlueprint: (Error|Warning)|\[Compiler\]' | ForEach-Object Line
 
   if (Select-String -Path $log -Pattern 'Python script executed with errors|LogPython: Error' -Quiet) {
     Stop-Pipeline "editor python errored (see $log)"
@@ -137,18 +123,20 @@ function Invoke-EditorPython([string]$scriptName, [string]$logName, [string[]]$r
 
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 
-Write-Stage 'GRAPH T3D + S2MM SETTINGS'
-python "$EditorDir\build_graph.py" $GraphFile
+Write-Stage 'GRAPH T3D'
+python "$EditorDir\build_graph.py" $GraphFile $OptionsGraphFile
 if ($LASTEXITCODE -ne 0) { Stop-Pipeline 'build_graph.py failed' }
-python "$EditorDir\build_settings.py" $SettingsFile
-if ($LASTEXITCODE -ne 0) { Stop-Pipeline 'build_settings.py failed' }
-python "$ToolkitDir\lib\s2mm_settings.py" check $SettingsFile
-if ($LASTEXITCODE -ne 0) { Stop-Pipeline 'S2MM settings check failed' }
 
 if ($Setup) {
   Write-Stage 'HEADLESS SETUP'
+
+  $legacyAssets = @(Get-ChildItem "$PluginDir\Content\S2MM" -Recurse -Filter *.uasset -File -ErrorAction SilentlyContinue)
+
+  if (-not $Reset -and $legacyAssets.Count -gt 0) {
+    Stop-Pipeline 'Legacy S2MM assets are present; run .\pipeline.ps1 -Setup -Reset to recreate the runtime Blueprint cleanly'
+  }
+
   Assert-EditorClosed
-  Assert-S2MMKit
   New-Item -ItemType Directory -Path "$PluginDir\Content" -Force | Out-Null
 
   if ($Reset) {
@@ -156,30 +144,24 @@ if ($Setup) {
     Write-Host 'Removed BP_HolsteredDetector for a clean re-create.'
   }
 
-  Invoke-EditorPython 'setup_mod.py' 'setup.log' @('SETUP S2MM_MADE', 'SETUP TICK_ENABLED True', 'SETUP SAVE_DATA_ENABLED True', 'SETUP DEFAULTS_SET', 'SETUP DONE')
+  Invoke-EditorPython 'setup_mod.py' 'setup.log' @('SETUP LEGACY_S2MM_ASSETS_REMOVED', 'SETUP TICK_ENABLED True', 'SETUP SAVE_DATA_ENABLED True', 'SETUP DEFAULTS_SET', 'SETUP DONE')
 
-  # The toolkit's copy window offers its two pastes; add BP_HolsteredDetector's graph as the third.
-  Copy-Item $GraphFile "$S2MMOutDir\paste_detector.txt" -Force
-  $copyWindow = "$S2MMOutDir\copy_window.ps1"
-  $detectorItem = '    @("3  Detector         BP_HolsteredDetector > Event Graph", "paste_detector.txt", "Event On Tick + Sequence")'
-  (Get-Content $copyWindow -Raw) -replace '(start ticking"\))', "`$1,`r`n$detectorItem" | Set-Content $copyWindow -Encoding utf8
-  Start-Process "$S2MMOutDir\copy_window.cmd"
+  # The S2MM toolkit's settings file and pastes; nothing in them is cooked or used any more.
+  Remove-Item $LegacyS2MMDir -Recurse -Force -ErrorAction SilentlyContinue
+  Start-Process (Join-Path $PSScriptRoot 'copy_window.cmd')
 
   Write-Host "`nCopy window opened (always on top). In Zone Kit, with the $PluginName mod selected:" -ForegroundColor Yellow
-  Write-Host '  1. Ctrl+P > BP_S2MM_Manager (loads S2MM so the pastes resolve; leave it open, do not change it).' -ForegroundColor Yellow
-  Write-Host '  2. Ctrl+P > BP_HolsteredDetector_S2MM > Event Graph: Ctrl+A, Delete, Copy 1, Ctrl+V, Compile, Save.' -ForegroundColor Yellow
-  Write-Host '  3. Ctrl+P > BP_HolsteredDetector_S2MMSubsystem > Event Graph: Ctrl+A, Delete, Copy 2, Ctrl+V, Compile, Save.' -ForegroundColor Yellow
-  Write-Host '  4. Ctrl+P > BP_HolsteredDetector > Event Graph: Ctrl+A, Delete, Copy 3, Ctrl+V, Compile, Save.' -ForegroundColor Yellow
-  Write-Host '  5. File > Save All, then press Package once (it writes the data asset that makes the game start the' -ForegroundColor Yellow
-  Write-Host '     subsystems; only needed again if a subsystem Blueprint is added or renamed).' -ForegroundColor Yellow
-  Write-Host '  6. Close Zone Kit, then run .\pipeline.ps1 to verify, cook and deploy.' -ForegroundColor Yellow
+  Write-Host '  1. Open WBP_HolsteredDetector_Options and paste Copy 1 into its Graph tab (Ctrl+A, Delete, Ctrl+V);' -ForegroundColor Yellow
+  Write-Host '     answer "Do Nothing" if asked to fix self context references; compile and save.' -ForegroundColor Yellow
+  Write-Host '  2. Open BP_HolsteredDetector and paste Copy 2 into its Event Graph (Ctrl+A, Delete, Ctrl+V); compile and save.' -ForegroundColor Yellow
+  Write-Host '  3. File > Save All, then press Package once to update the subsystem registration.' -ForegroundColor Yellow
+  Write-Host '  4. Close Zone Kit, then run .\pipeline.ps1 to verify, cook and deploy.' -ForegroundColor Yellow
   exit 0
 }
 
 if (-not $SkipVerify) {
   Write-Stage 'VERIFY BLUEPRINTS'
   Assert-EditorClosed
-  Assert-S2MMKit
   Invoke-EditorPython 'verify_mod.py' 'verify.log' @('VERIFY COMPILED_CLEAN', 'VERIFY DONE')
 }
 

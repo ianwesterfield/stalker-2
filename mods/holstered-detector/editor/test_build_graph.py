@@ -1,6 +1,39 @@
 import unittest
+from typing import ClassVar
 
-from build_graph import build_graph
+from blueprint_spec import GRAPH_REVISION, OPTIONS_CLASS, OPTIONS_REVISION, SETTINGS
+from build_graph import build_graph, build_options_graph
+
+
+def calls(graph, function_name: str) -> list:
+    return [
+        node for node in graph.nodes
+        if any(f'MemberName="{function_name}"' in text for text in node.properties)
+    ]
+
+
+def evaluate(pin, options_values: dict[str, float]) -> float | bool:
+    """The value a pure chain of reads, FClamp, Round and >= gives for the options widget's values."""
+    node = pin.node
+    text = " ".join(node.properties)
+
+    def argument(name: str) -> float:
+        links = node[name].links
+        return evaluate(links[0], options_values) if links else float(node[name].default_value)
+
+    if node.node_class.endswith("K2Node_VariableGet") and OPTIONS_CLASS.split(".")[0] in text:
+        return options_values[pin.name]
+
+    if 'MemberName="FClamp"' in text:
+        return min(max(argument("Value"), argument("Min")), argument("Max"))
+
+    if 'MemberName="Round"' in text:
+        return round(argument("A"))
+
+    if 'MemberName="GreaterEqual_DoubleDouble"' in text:
+        return argument("A") >= argument("B")
+
+    raise AssertionError(f"unexpected node in the settings refresh: {text}")
 
 
 class DetectorToggleTests(unittest.TestCase):
@@ -96,6 +129,83 @@ class BeepIntervalTests(unittest.TestCase):
         self.assertEqual(beep_due.name, "B")
         self.assertEqual(beep_due.node["A"].links[0].name, "BeepTimer")
         self.assertFalse(any("FrequencyCurve" in text for node in graph.nodes for text in node.properties))
+
+
+class OptionsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.graph = build_graph()
+
+    def test_created_user_widget_is_cast_before_being_added_or_stored(self) -> None:
+        add_to_viewport, = calls(self.graph, "AddToViewport")
+        options_value, = add_to_viewport["self"].links
+        cast = options_value.node
+        created_value, = cast["Object"].links
+        stored = add_to_viewport["then"].links[0].node
+
+        self.assertTrue(created_value.node.node_class.endswith("K2Node_CreateWidget"))
+        self.assertTrue(cast.node_class.endswith("K2Node_DynamicCast"))
+        self.assertEqual(options_value.pin_type, stored["Options"].pin_type)
+        self.assertEqual(add_to_viewport["execute"].links, [cast["then"]])
+        self.assertEqual(stored["Options"].links, [options_value])
+
+    def test_options_widget_is_kept_before_the_player_pawn_is_needed(self) -> None:
+        player_cast = next(node for node in self.graph.nodes if "AsPC" in node.pins)
+        options_check = next(
+            node for node in self.graph.nodes
+            if node.node_class.endswith("K2Node_IfThenElse") and node["else"].links
+            and node["else"].links[0].node.node_class.endswith("K2Node_CreateWidget")
+        )
+        tick_sequence = player_cast["execute"].links[0]
+
+        self.assertEqual(tick_sequence.name, "then_1")
+        self.assertEqual(options_check["execute"].links, [tick_sequence.node["then_0"]])
+
+    def test_each_setting_is_held_within_its_range_whatever_the_settings_file_holds(self) -> None:
+        extremes = [
+            ({setting["id"]: -1e9 for setting in SETTINGS}, "min"),
+            ({setting["id"]: 1e9 for setting in SETTINGS}, "max"),
+        ]
+
+        for options_values, limit in extremes:
+            for setting in SETTINGS:
+                with self.subTest(setting=setting["id"], limit=limit):
+                    stored = self.stored_value(setting["id"], options_values)
+                    expected = setting[limit] >= 0.5 if isinstance(stored, bool) else setting[limit]
+                    self.assertEqual(stored, expected)
+
+    def test_saved_values_convert_to_the_subsystem_types(self) -> None:
+        options_values = {"Enabled": 0.0, "LeaveOpenKey": 3.2, "GamepadModifier": 5.0, "BeepVolume": 45.0}
+        stored = {setting_id: self.stored_value(setting_id, options_values) for setting_id in options_values}
+        self.assertEqual(stored, {"Enabled": False, "LeaveOpenKey": 3, "GamepadModifier": 5, "BeepVolume": 45})
+
+    def test_no_s2mm_reference_is_left_in_either_paste(self) -> None:
+        for graph in (self.graph, build_options_graph()):
+            self.assertNotIn("S2MM", graph.render())
+
+    def stored_value(self, setting_id: str, options_values: dict[str, float]) -> float | bool:
+        setter, = (
+            node for node in self.graph.nodes
+            if node.node_class.endswith("K2Node_VariableSet") and setting_id in node.pins
+        )
+        return evaluate(setter[setting_id].links[0], options_values)
+
+
+class PasteTests(unittest.TestCase):
+    """The Blueprints hold whatever was last pasted, and the pipeline can only read a paste's revision.
+
+    So a generator may not change its graph under the same revision. If this fails after a change
+    that was meant: give the graph a new revision in blueprint_spec.py, record its fingerprint
+    here (build_graph.py prints it), and paste the graph again.
+    """
+
+    PASTED: ClassVar[dict] = {
+        "HolsteredDetector graph r5: settings from its own Options tab, held within range": "cee6c4c67d26e59b",
+        "Holstered Detector options r1: owns the vanilla Options tab and saved settings": "730b7210873e7c33",
+    }
+
+    def test_each_graph_is_the_one_pasted_under_its_revision(self) -> None:
+        self.assertEqual(self.PASTED.get(GRAPH_REVISION), build_graph().fingerprint())
+        self.assertEqual(self.PASTED.get(OPTIONS_REVISION), build_options_graph().fingerprint())
 
 
 if __name__ == "__main__":

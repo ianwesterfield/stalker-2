@@ -1,10 +1,14 @@
 """Builds the BP_HolsteredDetector Event Graph as paste-ready T3D.
 
-Usage: python build_graph.py <output.t3d>
+Usage: python build_graph.py <runtime.t3d> <options.t3d>
+
+The second output is the WBP_HolsteredDetector_Options graph from the shared options generator: the
+mod's own tab in the game's Options screen, which holds and saves the settings.
 
 Behaviour (runs on ModWorldSubsystem.OnTick):
-  * Copy the S2MM settings (Enabled, key choices, beep volume) from the mod's S2MM settings actor
-    when it exists; without S2MM the variables keep their class defaults.
+  * Keep one options widget in the viewport, including on the title screen.
+  * In a level, copy the settings (Enabled, key choices, beep volume) from that widget, each held
+    within its row's range, since the settings file can hold anything.
   * While the detector is drawn, remember its SID. The leave-open key (Mouse 5 by default) requests
     a "leave open" stow and asks the game to put the detector away (EquipDetector, then
     EquipLastHeldItem as fallback). The same key draws the detector again while holstered.
@@ -21,27 +25,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared" / "zonekit"))
 
-from blueprint_spec import (  # noqa: E402
-    ACTOR_CLASS,
-    AK_EVENT_CLASS,
-    BEEP_INTERVAL_FAR_SECONDS,
-    BEEP_INTERVAL_NEAR_SECONDS,
-    CURVE_FLOAT_CLASS,
-    DANGER_RTPC_NAME,
-    DETECTORS,
-    GRAPH_REVISION,
-    S2MM_PROVIDER_CLASS,
-    S2MM_SETTINGS,
-    SAVE_STRUCT,
-    SAVE_STRUCT_FIELD,
-    SCAN_INTERVAL_SECONDS,
-    SETTING_VARIABLE_KINDS,
-    STOW_FALLBACK_SECONDS,
-    STOW_REQUEST_TIMEOUT_SECONDS,
-    SUBSYSTEM_PARENT_CLASS,
-    VARIABLES,
-)
-from t3d import (  # noqa: E402
+from options_graph import build_options_graph
+from t3d import (
     BOOL,
     DOUBLE,
     FLOAT,
@@ -57,6 +42,30 @@ from t3d import (  # noqa: E402
     link_count,
     object_type,
     struct_type,
+)
+from widget_graph import player_controller, pure
+
+from blueprint_spec import (
+    ACTOR_CLASS,
+    AK_EVENT_CLASS,
+    ARTIFACT_SCAN_INTERVAL_SECONDS,
+    BEEP_INTERVAL_FAR_SECONDS,
+    BEEP_INTERVAL_NEAR_SECONDS,
+    CURVE_FLOAT_CLASS,
+    DANGER_RTPC_NAME,
+    DETECTORS,
+    GRAPH_REVISION,
+    OPTIONS_CLASS,
+    OPTIONS_Z_ORDER,
+    SAVE_STRUCT,
+    SAVE_STRUCT_FIELD,
+    SETTINGS,
+    STOW_FALLBACK_SECONDS,
+    STOW_REQUEST_TIMEOUT_SECONDS,
+    SUBSYSTEM_PARENT_CLASS,
+    TOGGLE,
+    USER_WIDGET_CLASS,
+    VARIABLES,
 )
 
 AK_GAME_OBJECT_CLASS = "/Script/AkAudio.AkGameObject"
@@ -74,7 +83,7 @@ STRING_CLASS = "/Script/Engine.KismetStringLibrary"
 KEY = struct_type("/Script/InputCore.Key")
 VECTOR = struct_type("/Script/CoreUObject.Vector")
 # K2Node_DynamicCast names its output "As" + the class display name (FName::NameToDisplayString).
-PROVIDER_CAST_PIN = "AsBP Holstered Detector S2MM"
+OPTIONS_CAST_PIN = "AsWBP Holstered Detector Options"
 
 
 def variable_type(variable_name: str) -> PinType:
@@ -111,7 +120,7 @@ class DetectorGraph(GraphBuilder):
         return node["ReturnValue"]
 
     def chosen_key(self, key_table: str, choice: str, position) -> Pin:
-        """The FKey picked in S2MM: the choice index into the key table set on the class defaults."""
+        """The FKey picked on the Options tab: the choice index into the key table set on the class defaults."""
         node = self.graph.get_array_item(KEY, position)
         self.link(self.get(key_table, (position[0] - 260, position[1])), node["Array"])
         self.link(self.get(choice, (position[0] - 260, position[1] + 80)), node["Dimension 1"])
@@ -141,15 +150,18 @@ class DetectorGraph(GraphBuilder):
 
 
 def build_tick_preamble(builder: DetectorGraph) -> Node:
+    """Keep the options widget alive, then, only with a player pawn, run the detector each tick."""
     graph = builder.graph
-    tick = graph.event(SUBSYSTEM_PARENT_CLASS, "OnTick", {"DeltaTime": FLOAT}, (0, 0))
+    tick = graph.event(SUBSYSTEM_PARENT_CLASS, "OnTick", {"DeltaTime": FLOAT}, (-640, 0))
+    tick_sequence = builder.then(tick, graph.sequence(2, (-320, 0)))
+    ensure_options(builder, tick_sequence)
 
     pawn = graph.call(
         GAMEPLAY_STATICS_CLASS, "GetPlayerPawn", (0, 200), is_pure=True,
         inputs={"PlayerIndex": INT}, defaults={"PlayerIndex": "0"},
         outputs={"ReturnValue": object_type("/Script/Engine.Pawn")},
     )
-    cast = builder.then(tick, graph.cast(PC_CLASS, "AsPC", (320, 0)))
+    cast = builder.then(tick_sequence, graph.cast(PC_CLASS, "AsPC", (320, 0)), "then_1")
     builder.link(pawn["ReturnValue"], cast["Object"])
 
     set_player = builder.then(cast, builder.set("Player", (640, 0), value=cast["AsPC"]))
@@ -169,30 +181,61 @@ def build_tick_preamble(builder: DetectorGraph) -> Node:
     return builder.then(previous, graph.sequence(5, (2240, 0)))
 
 
+def ensure_options(builder: DetectorGraph, sequence: Node) -> None:
+    """Keep the mod's options widget alive; it continues ticking while the game is paused."""
+    graph = builder.graph
+    row = -1600
+    has_options = builder.then(
+        sequence, builder.branch(
+            (0, row),
+            builder.is_valid((0, row + 200), builder.get("Options", (-260, row + 200))),
+        ), "then_0",
+    )
+    create = graph.create_widget(USER_WIDGET_CLASS, (320, row + 500))
+    builder.link(builder.get("OptionsClass", (0, row + 720)), create["Class"])
+    builder.link(player_controller(builder, (0, row + 840)), create["OwningPlayer"])
+    builder.then(has_options, create, "else")
+
+    # Zone Kit rebuilds the return pin from OptionsClass, whose base type is UserWidget.
+    options = builder.then(create, graph.cast(OPTIONS_CLASS, OPTIONS_CAST_PIN, (640, row + 500)))
+    builder.link(create["ReturnValue"], options["Object"])
+    add_to_viewport = graph.call(
+        USER_WIDGET_CLASS, "AddToViewport", (960, row + 500), is_pure=False,
+        target_type=object_type(USER_WIDGET_CLASS), inputs={"ZOrder": INT},
+        defaults={"ZOrder": OPTIONS_Z_ORDER},
+    )
+    builder.link(options[OPTIONS_CAST_PIN], add_to_viewport["self"])
+    builder.then(options, add_to_viewport)
+    builder.then(add_to_viewport, builder.set("Options", (1280, row + 500), value=options[OPTIONS_CAST_PIN]))
+
+
 def build_settings_refresh(builder: DetectorGraph, sequence: Node) -> None:
-    """Mirror the S2MM settings actor's values; if S2MM is missing the cast fails and defaults stay."""
+    """Copy the options widget's values, each held within its range, into the subsystem's typed settings."""
     graph = builder.graph
     row = -800
-
-    settings_actor = graph.call(
-        GAMEPLAY_STATICS_CLASS, "GetActorOfClass", (0, row), is_pure=False,
-        inputs={"ActorClass": class_type(ACTOR_CLASS)}, outputs={"ReturnValue": object_type(ACTOR_CLASS)},
+    has_options = builder.then(
+        sequence, builder.branch(
+            (0, row),
+            builder.is_valid((0, row + 200), builder.get("Options", (-260, row + 200))),
+        ), "then_0",
     )
-    builder.link(sequence["then_0"], settings_actor["execute"])
-    builder.link(builder.get("SettingsClass", (-260, row + 200)), settings_actor["ActorClass"])
-    cast = builder.then(settings_actor, graph.cast(S2MM_PROVIDER_CLASS, PROVIDER_CAST_PIN, (320, row)))
-    builder.link(settings_actor["ReturnValue"], cast["Object"])
+    previous = has_options
 
-    previous = cast
-    setting_ids = [setting["id"] for setting in S2MM_SETTINGS if setting["type"] in SETTING_VARIABLE_KINDS]
-
-    for setting_index, setting_id in enumerate(setting_ids):
-        column = 700 + setting_index * 320
-        value = graph.get_member_variable(
-            S2MM_PROVIDER_CLASS, setting_id, variable_type(setting_id), (column - 40, row + 200)
+    for setting_index, setting in enumerate(SETTINGS):
+        x = 700 + setting_index * 1040
+        value = graph.get_member_variable(OPTIONS_CLASS, setting["id"], DOUBLE, (x, row + 200))
+        builder.link(builder.get("Options", (x - 280, row + 360)), value["self"])
+        bounded = pure(
+            builder, MATH_CLASS, "FClamp", (x + 280, row + 200), DOUBLE,
+            Value=(DOUBLE, value[setting["id"]]), Min=(DOUBLE, str(setting["min"])), Max=(DOUBLE, str(setting["max"])),
         )
-        builder.link(cast[PROVIDER_CAST_PIN], value["self"])
-        previous = builder.then(previous, builder.set(setting_id, (column, row), value=value[setting_id]))
+
+        if setting["format"] == TOGGLE:
+            converted = builder.at_least((x + 560, row + 200), bounded, "0.5")
+        else:
+            converted = pure(builder, MATH_CLASS, "Round", (x + 560, row + 200), INT, A=(DOUBLE, bounded))
+
+        previous = builder.then(previous, builder.set(setting["id"], (x + 840, row), value=converted))
 
 
 def build_stow_tracking(builder: DetectorGraph, sequence: Node) -> None:
@@ -291,7 +334,7 @@ def build_artifact_scan(builder: DetectorGraph, sequence: Node) -> None:
     builder.link(sequence["then_3"], active["execute"])
     builder.then(active, builder.set("Proximity", (320, row + 300), literal="0.0"), "else")
 
-    is_scan_due = builder.at_least((320, row + 160), builder.get("ScanTimer", (100, row + 160)), str(SCAN_INTERVAL_SECONDS))
+    is_scan_due = builder.at_least((320, row + 160), builder.get("ScanTimer", (100, row + 160)), str(ARTIFACT_SCAN_INTERVAL_SECONDS))
     scan_due = builder.then(active, builder.branch((320, row), is_scan_due))
     reset_scan = builder.then(scan_due, builder.set("ScanTimer", (640, row), literal="0.0"))
 
@@ -509,14 +552,15 @@ def build_graph() -> Graph:
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: build_graph.py <output.t3d>")
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: build_graph.py <runtime.t3d> <options.t3d>")
 
-    graph = build_graph()
-    output_path = Path(sys.argv[1])
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(graph.render(), encoding="utf-8")
-    print(f"GRAPH_T3D nodes={len(graph.nodes)} links={link_count(graph)} -> {output_path}")
+    runtime_path, options_path = map(Path, sys.argv[1:])
+
+    for path, graph in ((runtime_path, build_graph()), (options_path, build_options_graph())):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(graph.render(), encoding="utf-8")
+        print(f"GRAPH_T3D nodes={len(graph.nodes)} links={link_count(graph)} fingerprint={graph.fingerprint()} -> {path}")
 
 
 if __name__ == "__main__":
