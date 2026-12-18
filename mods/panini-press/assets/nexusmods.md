@@ -5,7 +5,7 @@ Nexus changelog editor's format. Images and video are the same as in [mod-io.md]
 
 **Version:** 1.0
 
-**File:** the 1.0 ZIP (the `PaniniPress` folder for `Stalker2\Content\Paks\~mods`).
+**File:** `build\PaniniPress-1.0.zip` (the `PaniniPress` folder for `Stalker2\Content\Paks\~mods`).
 
 ## Description
 
