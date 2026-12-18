@@ -1,0 +1,13 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1",
+  "FriendlyName": "Preset Curve Probe",
+  "Description": "Local development probe; not for distribution.",
+  "Category": "Game Features",
+  "EnabledByDefault": true,
+  "CanContainContent": true,
+  "ExplicitlyLoaded": true,
+  "BuiltInInitialFeatureState": "Registered",
+  "Mod": true
+}
