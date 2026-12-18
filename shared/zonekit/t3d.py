@@ -10,6 +10,8 @@ Object/class pin defaults (DefaultObject) are deliberately unsupported: Zone Kit
 paste, so asset references must come from Blueprint variables whose class defaults Python sets.
 """
 
+import hashlib
+import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -181,6 +183,16 @@ class Graph:
     def render(self) -> str:
         return "\n".join(node.render() for node in self.nodes) + "\n"
 
+    def fingerprint(self) -> str:
+        """A digest of the paste that is the same each time the same graph is generated.
+
+        Pin, node and event ids are random on every run, so each is replaced by its order of
+        first appearance before hashing. Graphs with the same fingerprint paste identically.
+        """
+        order: dict[str, str] = {}
+        paste = re.sub(r"\b[0-9A-F]{32}\b", lambda found: order.setdefault(found.group(), f"{len(order):05}"), self.render())
+        return hashlib.sha256(paste.encode()).hexdigest()[:16]
+
     # Node builders. Pin names are the engine's own (UEdGraphSchema_K2 and each K2Node).
 
     def comment(self, text: str, position, size: tuple[int, int]) -> Node:
@@ -250,6 +262,31 @@ class Graph:
         )
         node.add_pin("self", object_type(owner_class))
         node.add_pin(variable_name, pin_type, is_output=True)
+        return node
+
+    def set_member_variable(self, owner_class: str, variable_name: str, pin_type: PinType, position, *,
+                            default_value: str | None = None) -> Node:
+        """Writes a variable of another class's instance, wired into the "self" pin."""
+        node = self.add_node(
+            "/Script/BlueprintGraph.K2Node_VariableSet",
+            [f'VariableReference=(MemberParent="{class_reference(owner_class)}",MemberName="{variable_name}")'],
+            position,
+        )
+        node.add_pin("execute", EXEC)
+        node.add_pin("then", EXEC, is_output=True)
+        node.add_pin("self", object_type(owner_class))
+        node.add_pin(variable_name, pin_type, default_value=default_value)
+        node.add_pin("Output_Get", pin_type, is_output=True)
+        return node
+
+    def create_widget(self, widget_class: str, position) -> Node:
+        """Create Widget from a class pin; link the class from a variable (class pin defaults do not paste)."""
+        node = self.add_node("/Script/UMGEditor.K2Node_CreateWidget", [], position)
+        node.add_pin("execute", EXEC)
+        node.add_pin("then", EXEC, is_output=True)
+        node.add_pin("Class", class_type("/Script/UMG.UserWidget"))
+        node.add_pin("OwningPlayer", object_type("/Script/Engine.PlayerController"))
+        node.add_pin("ReturnValue", object_type(widget_class), is_output=True)
         return node
 
     def get_array_item(self, element_type: PinType, position) -> Node:
@@ -386,8 +423,12 @@ class Graph:
         node.add_pin("Completed", EXEC, is_output=True)
         return node
 
-    def custom_event(self, event_name: str, parameters: dict[str, PinType], position) -> Node:
-        """An event the graph itself calls (see call_custom_event); its parameters become output pins."""
+    def custom_event(self, event_name: str, parameters: dict[str, PinType], position, *,
+                     is_bindable: bool = False) -> Node:
+        """An event the graph itself calls (see call_custom_event); its parameters become output pins.
+
+        A bindable event also has the delegate pin that a Bind Event node links to.
+        """
         user_defined_pins = [
             f'CustomProperties UserDefinedPin (PinName="{pin_name}",PinType={pin_type.render_user_defined()},'
             "DesiredPinDirection=EGPD_Output)"
@@ -399,6 +440,10 @@ class Graph:
             position,
         )
         node.node_guid = self.event_guids.setdefault(event_name, uuid.uuid4().hex.upper())
+
+        if is_bindable:
+            node.add_pin("OutputDelegate", PinType("delegate"), is_output=True)
+
         node.add_pin("then", EXEC, is_output=True)
 
         for pin_name, pin_type in parameters.items():
@@ -485,7 +530,9 @@ class GraphBuilder:
         self.graph.link(source, target)
 
     def then(self, previous: Node, next_node: Node, exec_pin: str = "then") -> Node:
-        self.graph.link(previous[exec_pin], next_node["execute"])
+        # Macro instances such as ForEachLoop name their entry pin "Exec".
+        entry_pin = "execute" if "execute" in next_node.pins else "Exec"
+        self.graph.link(previous[exec_pin], next_node[entry_pin])
         return next_node
 
     def get(self, variable_name: str, position) -> Pin:
