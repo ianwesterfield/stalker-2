@@ -1,5 +1,7 @@
 # Panini Press — Nexus Mods listing
 
+**Published page:** https://www.nexusmods.com/stalker2heartofchornobyl/mods/3575
+
 Paste each block into its Nexus field as is. The description is BBCode; the changelog uses the
 Nexus changelog editor's format. Images and video are the same as in [mod-io.md](mod-io.md).
 
