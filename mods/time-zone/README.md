@@ -1,38 +1,104 @@
 # Time Zone
 
-Formerly Zone Clock; r1–r7 below were built under that name. r8 is the same design, renamed.
+Formerly Zone Clock; r1–r7 below were built under that name. r8+ is the same design, renamed.
 
-A Blueprint-only Zone Kit mod that runs the in-game clock on real time. It has one setting in
-S2MM (Stalker 2 Mod Manager), **Time source**:
+A Blueprint-only Zone Kit mod that runs the in-game clock on real time and, since r9, keeps the
+Zone's dusk and dawn on the real season too. Open **Options > Game > Time Zone** to adjust it;
+the tab works without S2MM or any other mod.
 
-| Option                    | Effect                                                                          |
-| ------------------------- | ------------------------------------------------------------------------------- |
-| Local (system clock)      | Resyncs game time to your PC's clock every second (default).                    |
-| Game (vanilla)            | No sync. Restores vanilla time speed once, then leaves the clock alone.          |
-| Chornobyl (Kyiv time)     | Resyncs game time to Kyiv time (UTC+2, or UTC+3 from the last Sunday of March to the last Sunday of October) every second. |
+| Setting | Effect |
+| --- | --- |
+| **Time source**: Local (default) | Syncs the visible clock to your PC's clock every frame, with dusk/dawn computed for the Latitude setting. |
+| **Time source**: Game | Leaves the vanilla clock alone and restores the vanilla time speed, sunrise/sunset windows, sun arc and sky-color curves. |
+| **Time source**: Chornobyl | Syncs the visible clock to Kyiv time (UTC+2, or UTC+3 during daylight saving), with dusk/dawn at the Zone's real coordinates by default. |
+| **Latitude (Local)** | Latitude for the Local source's daylight, clamped to ±89°. The default is 51.4°, rounded to the Zone's latitude. |
+| **Longitude (Local)** | East-positive, west-negative longitude. When set, Local follows true solar time, including daylight saving. The default 0° assumes your time-zone meridian. |
+| **Link sun to time source** (default on) | Chornobyl uses the Zone's real coordinates. Turn it off to use your Latitude setting for daylight instead. |
 
-Without S2MM installed, the mod runs on the default (Local).
+Latitude and longitude are native sliders in 0.1° steps; that is more precise than the sky needs.
+Settings are saved in Time Zone's own settings slot, not in game saves. Values stored by the
+former S2MM version do not transfer, so set your preferences again after upgrading.
+
+**Privacy:** Latitude and longitude remain in Time Zone's local settings file. Sharing a game
+save does not share those settings. Leaving both at their defaults uses the Zone's latitude and
+your time-zone meridian.
 
 ## How it works
 
-`BP_TimeZone` is a ticking `ModWorldSubsystem`. Each tick it reads the S2MM setting. While a
-player is in a level and the source is Local or Chornobyl, every second (and on a source
-change) it runs one console command:
+`BP_TimeZone` is a ticking `ModWorldSubsystem`. It reads values from Time Zone's own options
+widget. When a player is in a level and the source is Local or Chornobyl, it runs console commands on two
+cadences — the clock every tick, the sun geometry every second (and on a source change):
 
-`XSetWeatherTime H M S` snaps the visible clock and the sky to the target time. The HUD/PDA
-clock and the sky run on TimeManager's *weather* time, found with UE4SS probing. r7 deliberately
-does not send `XSetGameTime`: the internal gameplay counter is left to advance normally.
+`XSetWeatherTime H M S` (every tick) snaps the visible clock and the sky to the target time. The
+HUD/PDA clock and the sky run on TimeManager's *weather* time, found with UE4SS probing. r7
+deliberately does not send `XSetGameTime`: the internal gameplay counter is left to advance
+normally. Per-tick corrections keep the 24× drift under a frame's worth of game time (~0.4 s);
+the earlier once-a-second corrections moved the sun/moon ~0.1° per snap, which showed as a
+visible hop and a TAA ghost trail through binoculars, and made the PDA flicker between adjacent
+minutes (r12).
 
-The clock advances at the game's existing rate between corrections; it is not continuously
-real-time. At vanilla 24× speed it can gain roughly 23 seconds before each correction; no clock,
-lighting or weather jumps were noticeable in play.
+`set WeatherController StartSunRiseTime/EndSunRiseTime/StartSunSetTime/EndSunSetTime <hours>`
+(every second) holds the sky's sunrise and sunset windows at today's real civil dawn → sunrise
+and sunset → civil dusk. The SkySunProbe runs (2026-12-12/13, see shared/docs/modding-notes.md)
+proved these four properties drive the rendered sky, that something resets them within ~11 s
+unless re-sent, and that the engine's `set` command lands on them reliably. The hours come from
+standard solar math in Blueprint nodes — declination and the equation of time from the day of
+year, the hour angle at −0.833° (sunrise/sunset) and −6° (civil twilight) — validated against
+USNO data to within ~2 minutes in [editor/test_build_graph.py](editor/test_build_graph.py).
+Chornobyl uses the Zone's real coordinates (51.406 N, 30.057 E) and the Kyiv UTC offset. Local
+uses the Latitude setting, and solar noon sits `UTC offset − longitude / 15` hours after 12:00
+on the clock (less the equation of time). The UTC offset is the gap between the PC's local and
+UTC clocks, so it already includes daylight saving; with the Longitude setting filled in, the
+Local sky is on true solar time all year. With Longitude left at 0 the shift is 0: you are
+assumed to sit on your time zone's meridian in standard time, which is off by up to ~30
+minutes near a zone's edges and by a further hour while your clock is on DST (on 1 July at
+44° N it would set the sun at 19:48, not ~20:55). Beyond the polar circles the math clamps to
+polar day or night instead of failing.
+
+`set WeatherController SunPositionCurve /TimeZone/Sun/Sun_<index>_<month>_<half>_<shift>` (every second)
+repoints the sun's rendered trajectory at a cooked per-period curve, so the arc matches the
+season, the latitude and the noon shift: 14,280 CurveLinearColor assets named
+`Sun_<index>_<month>_<half>_<shift>` (two per month for the Kyiv-clock Zone set, and for each
+5° latitude band from −60 to 70 at each of 22 noon shifts from −1 h to +2.5 h in 10-minute
+steps, all picked by integer math from the settings). A curve is keyed by the clock hour and
+cannot be slid at runtime, so each shift is baked. They are generated by
+[editor/sun_curves.py](editor/sun_curves.py) from the same solar math,
+with the moon arc rescaled into each period's night (`/Game/light/SunPositionCurve`: R = light
+pitch, G = azimuth yaw, B = moon elevation, A = night anti-azimuth). Southern bands arc
+counterclockwise and polar bands collapse to polar day/night.
 
 Because internal gameplay time still runs at the game's 24× rate, systems that read it (scheduled
 hours, NPC routines, quest timers) may not match the displayed clock.
 
+**Sky colors:** the game keys its sky colors, sun and sky light, atmosphere, fog and cloud
+curves to the clock hour on the vanilla schedule, separately from the sun arc and the twilight
+windows. Each weather preset references 97 curves; about 300 across the nine outdoor weathers
+change through the day. [editor/palette_curves.py](editor/palette_curves.py) re-times those
+onto a real solar schedule, and [editor/palette_sets.py](editor/palette_sets.py) bakes 95
+sets, cooked as plugin content under `/TimeZone/Palette/P<code>`. Each set is a day that is
+symmetric about 12:00, keyed by its daylight either side of 12:00 (30-minute buckets) and its
+civil twilight (30-minute buckets). Before 12:00 on the clock the Blueprint uses the set whose
+morning matches today's dawn and sunrise windows; from 12:00 on, the set whose evening matches
+today's sunset and dusk. Sunrise and sunset colors land within 15 minutes of the real ones,
+dawn and dusk within 30. Every set shows the vanilla noon colors at 12:00 and the same
+deep-night colors at midnight, so the two switches cannot show, and a solar noon moved by
+longitude or daylight saving only changes which two sets are used. The darkest point of the
+night stays at midnight on the clock rather than at solar midnight.
+
+`set DA_<Weather>Preset WeatherState (<field>=(Curve=<asset>),...)` (every second) repoints one
+preset's curve references at the set for this half of the day. Struct import text assigns
+only the named fields, so the flat curves and everything else in the preset stay vanilla. The
+command finds a preset by object name only while it is loaded, and a miss stalls the game for
+about 25 ms, so `BP_TimeZone` holds references to the nine presets (PresetCurveProbe,
+2026-12-15, see shared/docs/modding-notes.md). Nothing overrides a vanilla asset: the **Game**
+source and removing the mod both give back the vanilla curves.
+
 On startup/source changes, `XSetTimeSpeed 1` restores normal timing, including recovery from r5.
-Choosing Game then leaves the clock alone. Periodic syncs never set `SpeedFactor` or simulation
-speed. No game-config override or UE4SS component is required by this design.
+Choosing Game leaves the clock alone after restoring the vanilla sunrise/sunset windows
+(4.5–5.5 and 20.5–21.5), the vanilla sun-position curve and the vanilla palette curves once.
+Periodic syncs never set
+`SpeedFactor` or simulation speed. No game-config override or UE4SS component is required by
+this design.
 
 **Older builds (r1–r4):** r1/r2 sent `XSetTimeSpeed 0.0416667`, which slowed movement and
 animations and hid MCM's tab in S2MM. r3/r4 used `XSetGameTime` alone, which moves only the
@@ -46,24 +112,92 @@ aiming stayed normal. Switching to Game immediately restored walking. r6 removes
 instantly refilled, whereas Game mode allowed normal death. r6 still reset the internal gameplay
 clock every second; r7 removes that reset and syncs only weather time.
 
-**r7 (current):** confirmed in play. The PDA stayed synced to local time; whirlwind anomalies
+**r7:** confirmed in play. The PDA stayed synced to local time; whirlwind anomalies
 damaged the player and could be escaped, and a gravitational anomaly also behaved normally.
 
 **Rejected r8 idea:** restore r5's real-time `SpeedFactor` but switch it back to 1 while the player
 overlaps an `Anomaly` actor. Other systems likely depend on the same gameplay timer, so per-system
 exceptions would be fragile; r7 avoids changing the timer instead.
 
+**r8:** r7 renamed to Time Zone; no behavior change.
+
+**r9:** adds the seasonal sunrise/sunset windows and the Latitude setting. Without it,
+the sky kept the game's fixed summer model (sunrise 4.5–5.5, sunset 20.5–21.5), so a clock synced
+to a winter's day showed daylight hours the real Zone never has — at 18:09 in December the sun was
+up, 1 h 38 min after the real Pripyat civil dusk (16:31). Confirmed in play, but the sun's
+*position* still followed the vanilla summer curve: a ghost summer sunset glowed on the horizon
+around 20:30–21:30 Kyiv even though the windows had the sky in its night state.
+
+**r10:** repoints `SunPositionCurve` at cooked per-period curves so the sun's arc
+(azimuth sweep, noon height, horizon crossings) matches the season; adds the
+**Link sun to time source** toggle so the Latitude setting can drive dusk/dawn on any source.
+Confirmed in play on Chornobyl, but Local users away from the Zone's latitude saw the sun's arc
+disagree with their windows (sun on the horizon half an hour before the sky's sunset).
+
+**r11:** latitude-banded curve sets (one per 5° band, −60 to 70, picked by integer index; band 0
+is the Kyiv/Zone set), so the rendered arc matches the Latitude setting to within ~2.5°.
+Confirmed in play: sun disc and sunset grading finally arrive together. Binoculars revealed a
+ghost-fan on the moon: TAA ghosting of the once-a-second clock snap (~0.1° per correction),
+present since r7 but never noticed.
+
+**r12:** the clock sync moves to every tick (corrections shrink to ~0.002°, sub-pixel),
+while the windows, curve picks and speed restores stay on the one-second gate. Also removes the
+once-documented PDA minute flicker, which was the same snap in another guise.
+
+**r13:** the sky colors, light, atmosphere, fog and cloud curves follow the
+season and latitude too. A first attempt baked one re-timed period as OverrideContent over the
+vanilla curves; it only fit early December at 45°. r13 instead ships 82 re-timed sets as
+plugin content and repoints the weather presets at the right one each second (see **Sky
+colors** above). It also fixes a zero key at hour 0 that the CSV header row had put into every
+imported curve: nights started black at 00:00 and the moon swung across the sky until 00:15.
+
+**r14 (current, 1.1):** adds the **Longitude** setting. Local ignored daylight saving and the
+player's place inside their time zone, so in summer its sky ran an hour early. The noon shift
+now feeds the windows exactly, picks a sun curve baked for that shift, and moves the palette
+by using separate morning and evening sets taken from the exact windows instead of the sun
+curve's half-month period. Chornobyl with the sun unlinked gets the same shift for Kyiv's
+summer time.
+
 **Before removing the mod:** set the source to Game once, so normal simulation speed is restored.
 
 ## Compatibility
 
-Time Zone doesn't conflict with other mods' files, but its behavior can override theirs. On Local or
-Chornobyl, any change another mod makes to the time of day is overwritten at the next one-second
-sync (during active gameplay). That includes the visible clock/sky changes from time-skip,
-sleep-anywhere and longer-day mods. Internal gameplay time is not synchronized to the display;
-this does not guarantee quests or other systems ignore weather-time changes.
-Simulation speed is restored only on startup/source changes, not every second. To let another mod
-control the clock, set the source to Game.
+On Local or Chornobyl, Time Zone overwrites another mod's changes to the visible clock on the
+next frame, and changes to WeatherController's sunrise/sunset windows, sun arc and the weather
+presets' hour-keyed curve references on the next one-second sync. That includes visible
+changes from time-skip, sleep-anywhere and longer-day mods, and a weather mod's versions of
+the roughly 300 re-timed curves: the presets point at Time Zone's copies of the vanilla curves
+instead. Internal gameplay time is not synchronized to the display; this does not guarantee
+quests or other systems ignore weather-time changes.
+
+Simulation speed is restored only on startup/source changes. To let another mod control the
+clock, sun timing and sky colors, set the source to Game: it points the presets back at the
+`/Game/light/Curves` assets, including any a weather mod overrides. A mod that replaces the
+weather preset assets themselves is untested.
+
+### Mods that count game hours
+
+Any mod that times things off the visible clock (refills, schedules, stays, daily budgets) sees one
+game hour last one real hour under Time Zone, so it runs about 24× slower. It usually won't log
+errors; things just happen less often. To compensate, shorten its hour- or day-based settings, or
+switch them to real-time timers where the mod supports that.
+
+#### Example: ZoneBrain
+
+ZoneBrain (UE4SS/ASI) is a confirmed case: its refills, death budget, and base and trade stays all
+slow down. Fix it in `ZoneBrain.ini`, with the game closed:
+
+| Setting                    | Default | Use  | Why                                                  |
+| -------------------------- | ------- | ---- | ---------------------------------------------------- |
+| `ZoneStyle`                | 1       | 3    | Custom; required for the next two to apply           |
+| `RefillGameHours`          | 8       | 0    | Camps refill on real-time timers instead             |
+| `DeathsPerDay`             | 175     | 2000 | Max; the daily budget now spans a real day           |
+| `BaseVisitHours`           | 12      | 1    | Squads otherwise sit at bases for 12 real hours      |
+| `ArtifactTradeHours`       | 2       | 1    | Shorter hub stays                                    |
+| `HubReinforcementsPerHour` | 6       | 30   | Max                                                  |
+
+`DayNight` rest (21:00–06:00) now follows the real clock. Set `DayNight=0` to keep the roads
+busy during evening play. If Vortex flags the edited file on redeploy, keep the changes.
 
 ## TimeManager findings (UE4SS probes)
 
@@ -90,37 +224,52 @@ same steps as Holstered Detector. Close Zone Kit before running it.
 
 ```powershell
 cd mods\time-zone\scripts
-.\pipeline.ps1 -Setup   # graph + S2MM assets + BP_TimeZone with variables/defaults (headless)
-# In Zone Kit: paste the three graphs from the copy window (S2MM, S2MMSubsystem, BP_TimeZone),
+.\pipeline.ps1 -Setup -Reset # first S2MM cutover: recreate the runtime Blueprint without stale S2MM nodes
+# In Zone Kit: paste both graphs from the copy window (WBP_TimeZone_Options, BP_TimeZone),
 # Compile and Save each, then press Package once.
 .\pipeline.ps1          # verify, cook, deploy to ~mods\TimeZone
+.\pipeline.ps1 -Curves  # same, but re-import the sun curves and palette sets first (Blueprints untouched)
 ```
 
-Tests for the generated graph, including the Kyiv DST switch dates:
+`-Setup` and `-Curves` import the 14,280 sun curves and the 95 palette sets (28,215 curves).
+Curves whose CSV is unchanged are skipped, so only the first import takes minutes. The
+import reads back every curve's first key and fails on a mismatch. The importer keys every CSV
+row, so the generated CSVs carry no header row. `-Curves` does not touch class defaults: after
+changing the catalog itself (the bucket sizes, the moving-curve rule), run `-Setup`.
+
+Verify also runs the nine palette commands against the presets in the editor, checks every
+curve reference against the catalog, and restores the vanilla curves.
+
+Tests for the generated graph, Kyiv DST switches, sun arcs, palette re-timing, and the catalog:
 
 ```powershell
 cd mods\time-zone\editor
-python -m unittest -v test_build_graph
+python -m unittest -v test_build_graph test_sun_curves test_palette_curves test_palette_sets
 ```
+
+For the PC release ZIP, put the cooked `NewContent` and `OverrideContent` triplets (`.pak`,
+`.ucas`, `.utoc`) under a single `TimeZone` folder. Use all six files from the same cook.
+The new-content triplet holds the Blueprints, sun curves and palette sets; the override
+triplet holds only the subsystem registration.
 
 ### Just want to look at the Blueprint?
 
-You don't need the full pipeline. Generate the Event Graph as paste-ready text, then paste it into
-any Blueprint's Event Graph in Zone Kit to inspect or edit it:
+You don't need the full pipeline. Generate both Event Graphs as paste-ready text:
 
 ```powershell
 cd mods\time-zone\editor
-python build_graph.py ..\out\BP_TimeZone_EventGraph.t3d
+python build_graph.py ..\out\BP_TimeZone_EventGraph.t3d ..\out\WBP_TimeZone_Options_EventGraph.t3d
 ```
 
-The graph reads its member variables (`TimeSource`, `AppliedSource`, `SyncTimer`, `TargetTime`,
-`SettingsClass`) from [editor/blueprint_spec.py](editor/blueprint_spec.py). Create them first, or
-run `pipeline.ps1 -Setup`, which creates them for you.
+Copy 1 belongs in the **Graph** tab of `WBP_TimeZone_Options`; Copy 2 belongs in the Event Graph
+of `BP_TimeZone`. The variable and class defaults are defined in
+[editor/blueprint_spec.py](editor/blueprint_spec.py) and created by `pipeline.ps1 -Setup`.
+If an older Copy 2 fails with `User Widget Object Reference is not compatible`, regenerate and
+replace just the runtime graph. Revision r16 casts the result of Create Widget to Time Zone's Options class.
 
 ## License
 
-MIT; see [LICENSE](LICENSE). The vendored S2MM toolkit in [vendor/s2mm-toolkit](vendor/s2mm-toolkit)
-keeps its own MIT license.
+MIT; see [LICENSE](LICENSE).
 
 ## In-game checks
 
@@ -131,8 +280,60 @@ r7 passed:
 - Sleeping, long walks between regions (Cordon to Zalissya) and guide fast travel (to Pripyat) kept
   local time with no issues.
 
-Still worth checking after changes:
+New in r9–r12:
+
+- In December on Local/Chornobyl, the sky is dark by ~16:40 on the clock and sunrise is ~07:50,
+  not the vanilla 21:30/04:30 (exact minutes drift day by day). *(confirmed r9/r10)*
+- No ghost summer sunset around 20:30–21:30 Kyiv: the night stays dark. *(confirmed r10)*
+- The sun disc and the sunset grading arrive together at the Latitude setting's real sunset.
+  *(confirmed r11)*
+- Overnight play followed by a fresh morning launch showed night-to-morning lighting and
+  refreshed jobs. *(first 1.1 candidate)*
+
+New in r13 (year-round palette sets):
+
+- On Local at 14:05 in December, setting Latitude to 70 turned the world to full night with
+  the moon up: the polar-night palette set, where the earlier bake kept daylight colors.
+  *(confirmed 2026-12-15)*
+- `Stalker2.log` for that session has no `Unrecognized class or object DA_` lines: every
+  weather preset the palette commands address was loaded. *(confirmed 2026-12-15)*
+- Latitude −60 in December gave a bright day with the sun high overhead: the southern
+  midsummer set and arc. *(confirmed 2026-12-15)*
+
+New in r14 (Longitude, morning/evening palette sets):
+
+- A few minutes before the real sunset, the game on Local showed its sunset sky while the
+  window beside the monitor showed the real one: both with warm-lit clouds over a pale
+  horizon (photo, 2026-12-15 about 16:22). The log up to then has no failed palette commands.
+  Which Longitude value was set is not recorded. *(seen 2026-12-15)*
+- A 95-minute Local session through sunset and into the night logged no failed palette
+  commands and no errors. *(confirmed 2026-12-15)*
+- Installed through Vortex from the Nexus 1.1 download: one copy in `~mods`, its six files
+  byte-identical to the release ZIP, and the former S2MM settings carried over in the save.
+  *(confirmed 2026-12-15)*
+
+Still to confirm on the release package:
+
+- Just after midnight on the clock, the night looks the same as just before it, and the moon
+  does not swing across the sky during 00:00–00:15 (curve import fix, 2026-12-15 rebuild).
+- The moon through binoculars: no ghost-fan, no once-a-second hop (r12).
+- The PDA no longer flickers between adjacent minutes (r12).
+- Whirlwind anomalies still damage and can be escaped; death still works (per-tick commands are
+  new territory — re-run the r7-era checks).
+- Changing Latitude moves dusk within ~10 s and the sun arc with it.
+- Unchecking **Link sun to time source** on Chornobyl makes dusk and the arc follow Latitude.
+- Switching to Game brings the vanilla sunset (20.5–21.5), sun arc and sky colors back.
+- The light, fog and sky colors turn with the sun at dusk and dawn, with no once-a-second
+  hitch (r13 palette sets).
+- With your Longitude set, sunset on the clock matches the real one outside to within a few
+  minutes, and nothing visibly changes at 12:00 or at midnight when the palette set switches
+  (r14).
+- The r13 checks above still hold on r14: Latitude 70 in December is night all day, Latitude
+  −60 a bright high sun.
+
+Still worth checking after the native Options migration:
 
 - The clock snaps to your local (or Kyiv) time shortly after loading in.
-- Movement, animations and the MCM tab in S2MM stay normal.
-- Switching the source in S2MM takes effect, and Game restores the vanilla 24× clock.
+- The Time Zone tab coexists with Panini Press in either tab order; Q/E and mouse selection work.
+- The source, tenth-degree sliders and Link Sun setting work and persist after restarting the game.
+- Switching to Game restores the vanilla clock, sun arc and sky colors.

@@ -13,6 +13,7 @@ Projects here:
 | **ZoneCodex**         | PDA encyclopedia of inventory, artifacts, consumables, mutants, factions, and blueprints, generated   from game data ([details](#zonecodex--pda-encyclopedia))             | Mock-tested; awaiting in-game validation         |
 | **Holstered Detector** | Stow the artifact detector without closing it (Mouse 5 / D-pad Down + detector) and it keeps beeping; key, gamepad modifier, volume and on/off in S2MM; Zone Kit Blueprint mod ([details](mods/holstered-detector/README.md)) | Registration paste fixed, stale S2MM removed; awaiting in-game test |
 | **Time Zone**         | Runs the in-game clock on your PC's local time or on Chornobyl (Kyiv) time, or leaves it vanilla; one S2MM option; Zone Kit Blueprint mod, formerly Zone Clock ([details](mods/time-zone/README.md)) | Deployed; in-game tested on PC (clock sync, sleep, anomalies, region travel, guide fast travel) |
+| **Panini Press**      | Presses the stretch out of widescreen edges; Zone Kit Blueprint mod with its own tab in the game's Options, no mod manager needed ([details](mods/panini-press/README.md)) | Graph r12 deployed and in-game tested on PC at 3440x1440 (Options tab by mouse and keyboard, hands settings, binoculars); r13, with the fade settings as rows, awaits its paste and in-game test; scoped aim, gamepad and console untested |
 ## Layout
 
 ```
@@ -26,6 +27,17 @@ Source code, pipeline logic, docs, and the companion's supplied artwork/licensed
 Game data (`extracted/`), vanilla reference
 assets and all build output (`build/`, `bin/`, `obj/`, `out/`) are
 regenerated locally. Run scripts from the repo root.
+
+## Agent skills
+
+Giving a Zone Kit mod its own settings tab in the game's Options, as Panini Press has, is
+written up as an agent skill named `stalker2-options-menu`. It is not kept in this repo: it is
+versioned beside it, in `..\unreal-engine\skills\stalker2-options-menu`
+([SKILL.md](../unreal-engine/skills/stalker2-options-menu/SKILL.md)).
+
+If your agent doesn't list a skill of that name, it isn't configured. Link it in as
+[that repo's README](../unreal-engine/README.md) shows, or have the agent read `SKILL.md`
+there before it works on a mod's settings.
 
 ## ZoneAtlas — switch PDA map styles in-game
 
