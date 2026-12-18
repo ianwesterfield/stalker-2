@@ -60,7 +60,7 @@ anomalies, sadly, still don't care what time it is.
    Use one method, not both. When upgrading, replace the previous Time Zone installation
    rather than keeping both versions.
 2. Load into the game. It'll pick up your device's local time automatically.
-3. Open **Options > Game > Time Zone** to change the time source, latitude, longitude or sun link.
+3. Open **Options > Time Zone** (the tab after Accessibility) to change the time source, latitude, longitude or sun link.
 
 ## Main features
 

@@ -56,8 +56,8 @@ function Write-PluginDescriptor([bool]$isExplicitlyLoaded) {
   # Same descriptor Zone Kit writes for game-feature mods (see Mods\Test\Test.uplugin).
   $descriptor = [ordered]@{
     FileVersion                = 3
-    Version                    = 2
-    VersionName                = '1.1'
+    Version                    = 3
+    VersionName                = '1.2'
     FriendlyName               = 'Time Zone'
     Description                = 'Syncs the Zone clock to real time and follows seasonal daylight. Settings on its own tab in Options.'
     Category                   = 'Game Features'

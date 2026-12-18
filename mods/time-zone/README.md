@@ -3,8 +3,8 @@
 Formerly Zone Clock; r1–r7 below were built under that name. r8+ is the same design, renamed.
 
 A Blueprint-only Zone Kit mod that runs the in-game clock on real time and, since r9, keeps the
-Zone's dusk and dawn on the real season too. Open **Options > Game > Time Zone** to adjust it;
-the tab works without S2MM or any other mod.
+Zone's dusk and dawn on the real season too. Open **Options > Time Zone** (the tab after Accessibility) to
+adjust it; the tab works without S2MM or any other mod.
 
 | Setting | Effect |
 | --- | --- |
